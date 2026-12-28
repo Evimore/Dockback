@@ -81,6 +81,12 @@ You can install updates, approve upgrades, roll back to a restore point, and pau
 backup time, restore points, Discord, and each app's name, address and icon. It also checks for updates once a day. The page is optional:
 everything works from the command line too.
 
+**The bell** counts what you have not marked as read: updates, failures, rollbacks, apps that could not be checked and new passwords.
+Everything else is in the log too, under **All activity**: every check with what it found, automatic runs, logins and changed settings.
+Entries are never deleted. Only when the log passes 5 MB, checks that found nothing new lose their details after a month.
+**Export log** gives you all of it in one zip file. Passwords, tokens and webhook addresses in it are replaced by `***`, as far as
+Dockback recognizes them, so look through it before you share it.
+
 1. Fill in `[web]` in `/etc/dockback.toml`. `url` is the exact address you'll open.
 2. To open it from other devices, point a reverse proxy or tunnel at `127.0.0.1:8099`. Use HTTPS, and pass the original `Host` on.
 3. `sudo systemctl enable --now dockback-web.service`

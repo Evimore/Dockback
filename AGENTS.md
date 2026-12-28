@@ -19,7 +19,7 @@ what `dockback` knows and starts `dockback` commands. Each is one Python file. `
   - if an app can't be put back, the run stops there and says so;
   - on the web page, every action needs a login, the right Origin and the form's token, and only accepts known apps,
     copies and services; everything shown goes through `e()`;
-  - webhook addresses and compose contents are never printed.
+  - webhook addresses and compose contents are never printed, and everything in the log goes through `mask()`.
 
 ## Commands
 
@@ -40,6 +40,8 @@ works. Say what went wrong and what to do.
 On the page and in Discord: headings name the thing, buttons name the action, statuses are one to three words. No
 reassurance and no explanation of what is already visible. Always the same words: update, major upgrade, roll back,
 restore point, activity.
+Messages come up at the bottom of the page and fade, and never move it. What must not be missed is also an unread entry
+of the log: `record()` with `quiet=True` is for routine things, which are not counted.
 A message that should notify someone starts with a sentence above the box: phones show nothing else.
 It says what happened first, then the app: "Update pending: Some App 2", "Update failed: Some App. Rolled back and running."
 

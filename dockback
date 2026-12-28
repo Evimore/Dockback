@@ -15,7 +15,7 @@
 Options: --config FILE (default /etc/dockback.toml), --yes (undo without asking),
          --again (update: also try a version that failed or was rolled back before),
          --retry (update: wait for backup time to end, and when a registry does not answer, try those apps again for up
-         to six hours), --version
+         to six hours), --auto (look: the daily check, for the log), --version
 """
 import concurrent.futures
 import contextlib
@@ -46,6 +46,8 @@ DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 
             'busy': '', 'watch': [], 'stop_timeout': 60, 'title': '', 'link': '', 'icon': '', 'project': ''}
 GREEN, ORANGE, GRAY, RED = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000
 NOT_RUNNING, FAILED_BEFORE = 'Not running', 'New version failed before'
+HISTORY_BYTES = 5_000_000
+DID, READ = [], {}  # what this process has added to the log, and the log as it was read last
 RETRY_MINUTES = 15, 60, 120, 180  # registries such as Docker Hub count requests over six hours
 
 
@@ -57,8 +59,29 @@ class Unreachable(Problem):
     """A registry did not answer or allows no more requests. Nothing is wrong with the app: try again later."""
 
 
+LINES = []  # what this process has said, to keep with the entries of the log
+
+
 def log(*a):
-    print(datetime.datetime.now().strftime('%H:%M:%S'), *a, flush=True)
+    LINES.append(' '.join([datetime.datetime.now().strftime('%H:%M:%S'), *map(str, a)]))
+    print(LINES[-1], flush=True)
+
+
+WORDS = '(?:passw(?:or)?d|passphrase|secret|token|credential|(?:api|access|private|secret|encryption|auth)[_-]?key)'
+SECRETS = [(re.compile(p, re.I), r) for p, r in (
+    (r'(/api/(?:v\d+/)?webhooks/)[\w/-]+', r'\1***'),
+    (r'(\w://)[^\s/@]+@', r'\1***@'),
+    (r'(\b(?:bearer|basic) )[\w.~+/=-]{8,}', r'\1***'),
+    (r'([?&]code=)[\w-]+', r'\1***'),
+    (rf"""([\w-]*{WORDS}[\w-]*(?:["']\s*[=:]\s*|=))("[^"]*"|'[^']*'|[^\s,;}}]+)""", r'\1***'),
+    (rf"""({WORDS}:\s*)("[^"]*"|'[^']*'|[^\s,;}}]+)""", r'\1***'))]
+
+
+def mask(text):
+    """Output of other programs can hold passwords, and the log is there to be read and shared."""
+    for pattern, new in SECRETS:
+        text = pattern.sub(new, text)
+    return text
 
 
 def run(*cmd, timeout=600, check=True):
@@ -173,6 +196,7 @@ class Config:
         self.new_file = self.copies / 'new.json'  # what the last look found
         self.paused_file = self.copies / 'paused.json'
         self.history_file = self.copies / 'history.jsonl'
+        self.read_file = self.copies / 'read.json'
         FOUND.update(read_json(self.copies / 'versions.json', {}))
 
     def backup_until(self, at=None):
@@ -238,26 +262,72 @@ class Config:
     def paused(self):
         return read_json(self.paused_file, [])
 
-    def record(self, stack, result, text):
-        """Add a line to the history."""
-        with open(self.history_file, 'a') as f:
-            f.write(json.dumps({'time': int(time.time()), 'stack': stack, 'result': result, 'text': text[:1000]}) + '\n')
+    @contextlib.contextmanager
+    def history_lock(self):
+        with open(self.copies / '.history-lock', 'w') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def record(self, stack, result, text, details='', quiet=False, auto=False):
+        """Add an entry to the log. Without an app it is about Dockback itself. 'quiet' ones are not counted as unread."""
+        h = {'time': int(time.time()), 'stack': stack, 'result': result, 'text': mask(text)[:1000]}
+        h |= {k: v for k, v in (('details', mask(details)[-20000:]), ('quiet', quiet), ('auto', auto)) if v}
+        with self.history_lock():
+            self.shorten_history()
+            with open(self.history_file, 'a+b') as f:
+                if f.tell():  # a power cut can leave half a line
+                    f.seek(-1, os.SEEK_END)
+                    if f.read() != b'\n':
+                        f.write(b'\n')
+                f.write((json.dumps(h) + '\n').encode())
+        DID.append(h)
+
+    def unread(self):
+        """The line numbers of the entries that nobody has marked as read."""
+        read = read_json(self.read_file, {})
+        upto, some = read.get('upto', 0), set(read.get('some', []))
+        return {h['n'] for h in self.history(limit=None) if h['n'] > upto and h['n'] not in some and not h.get('quiet')}
+
+    def mark_read(self, n=None, upto=None):
+        """One entry, or all of them up to one: what came in later than the page shows stays unread."""
+        with self.history_lock():
+            read = read_json(self.read_file, {})
+            last = max(read.get('upto', 0), upto or 0)
+            write_json(self.read_file, {'upto': last, 'some': sorted({i for i in [*read.get('some', []), *([n] if n else [])] if i > last})})
+
+    def shorten_history(self):
+        """Entries are never deleted. When the file gets large, routine checks older than a month lose their details."""
+        if not self.history_file.exists() or self.history_file.stat().st_size < HISTORY_BYTES:
+            return
+        lines, changed = self.history_file.read_text().splitlines(), False
+        for i, line in enumerate(lines):
+            with contextlib.suppress(ValueError):
+                h = json.loads(line)
+                if h.get('quiet') and h.pop('details', None) and h['time'] < time.time() - 30 * 86400:
+                    lines[i], changed = json.dumps(h), True
+        if changed:
+            tmp = self.history_file.with_name('history.tmp')
+            with open(tmp, 'w') as f:
+                f.write('\n'.join(lines) + '\n')
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.chmod(0o600)
+            os.replace(tmp, self.history_file)
 
     def history(self, stack=None, limit=50):
-        """The newest lines of the history, newest first."""
+        """The newest entries of the log, newest first. Each has its line number as 'n'. No limit gives all of them."""
         try:
-            lines = self.history_file.read_text().splitlines()
+            at = self.history_file.stat()
         except FileNotFoundError:
             return []
-        out = []
-        for line in reversed(lines):
-            with contextlib.suppress(ValueError):  # a power cut can leave half a line
-                h = json.loads(line)
-                if stack in (None, h['stack']):
-                    out.append(h)
-            if len(out) == limit:
-                break
-        return out
+        key = str(self.history_file), at.st_ino, at.st_mtime_ns, at.st_size
+        if READ.get('key') != key:
+            found = []
+            for n, line in enumerate(self.history_file.read_text(errors='replace').splitlines(), 1):
+                with contextlib.suppress(ValueError, TypeError):  # a power cut can leave half a line
+                    found.append(json.loads(line) | {'n': n})
+            READ.update(key=key, found=found[::-1])
+        return [h for h in READ['found'] if stack in (None, h['stack'])][:limit]
 
 
 def image_id(ref):
@@ -917,6 +987,37 @@ def look(cfg, names):
     log(f'{missed} of {len(stacks)} apps not checked' if missed else 'Check finished')
 
 
+def look_and_record(cfg, names, auto=False):
+    """Check for updates, and add to the log what was checked and what was found."""
+    said, before = len(LINES), read_json(cfg.new_file, {})
+    try:
+        look(cfg, names)
+    except Exception as e:
+        cfg.record('', 'error', f'Check for updates failed: {e}', '\n'.join(LINES[said:]), auto=auto)
+        raise
+    new = read_json(cfg.new_file, {})
+    stacks = [st for st in map(cfg.stack, names or cfg.names()) if st.opts['enabled']]
+    unknown, versions = new.get('unknown', []), new.get('versions', {})
+    updates, upgrades, fine = [], [], []
+    for st in stacks:
+        found = [(s, versions.get(f'{st.name}/{s}', ['', ''])[1]) for s in new.get('updates', {}).get(st.name, [])]
+        updates += [f'{st.title}: {st.name_of(s)} {v or "newer build"}' for s, v in found]
+        majors = {k.split('/')[1]: m for k, m in new.get('majors', {}).items() if k.split('/')[0] == st.name}
+        upgrades += [f'{st.title}: {st.name_of(s)} {m["have"]} → {m["newest"]}' for s, m in majors.items()]
+        if not found and not majors and st.name not in unknown:
+            fine.append(st.title)
+    missed = [st.title for st in stacks if st.name in unknown]
+    parts = (('Updates', updates), ('Upgrades', upgrades), ('Not checked', missed), ('Up to date', fine),
+             ('Messages', [x for x in LINES[said:] if 'failed: ' in x or 'could not' in x]))
+    counts = [f'{len(x)} {word}{"s" * (len(x) != 1)}' for word, x in (('update', updates), ('upgrade', upgrades)) if x]
+    text = ', '.join(counts + ([f'{len(missed)} not checked'] if missed else [])) or ('Up to date' if names else 'All apps up to date')
+    seen_before = [before.get('versions', {}), before.get('majors', {}), before.get('unknown', [])]
+    news = any(seen_before[0].get(k) != v for k, v in versions.items()) or any(seen_before[1].get(k) != m for k, m in new.get('majors', {}).items())
+    cfg.record(stacks[0].name if len(names) == 1 and stacks else '', 'checked', text,
+               f'Checked {len(stacks)} app{"s" * (len(stacks) != 1)}\n' + ''.join(f'\n{head}\n' + ''.join(f'  {x}\n' for x in lines) for head, lines in parts if lines),
+               quiet=not news and set(unknown) <= set(seen_before[2]), auto=auto)
+
+
 def newer_majors_quietly(cfg, stacks):
     """Refresh what the web page shows. The message is still sent after the next scheduled update."""
     told = cfg.state().get('told', {})
@@ -1012,6 +1113,8 @@ def send(cfg, kind, *embeds, mention=False):
         return True
     except Exception as e:
         log(f'could not send the {kind} message: {type(e).__name__}')
+        with contextlib.suppress(OSError):
+            cfg.record('', 'not sent', f'Discord webhook for {"problems" if kind == "alerts" else "results"}: {type(e).__name__}')
         return False
 
 
@@ -1053,10 +1156,10 @@ def lock(cfg, what):
 
 
 def last_results(cfg):
-    """The newest history line of each app, leaving out pauses."""
+    """How the last update or rollback of each app went."""
     last = {}
-    for h in cfg.history(limit=1000):
-        if h['result'] not in ('paused', 'resumed'):
+    for h in cfg.history(limit=None):
+        if h['stack'] and h['result'] in ('updated', 'undone', 'error', 'skipped', 'went back'):
             last.setdefault(h['stack'], h)
     return last
 
@@ -1115,7 +1218,7 @@ def recover(cfg):
     st = cfg.stack(job['stack'])
     log(f"{st.name}: rolling back: the update was interrupted")
     st.roll_back(job)
-    cfg.record(st.name, 'undone', 'Interrupted')
+    cfg.record(st.name, 'undone', 'Interrupted', '\n'.join(LINES))
     send(cfg, 'alerts', app_embed(st, f'⚡ Update interrupted: {st.title}. Rolled back and running.', ORANGE))
 
 
@@ -1154,6 +1257,24 @@ def wait_for_backup(cfg, apps):
 
 
 def run_updates(cfg, names, again=False, upgrade=None, retry=False):
+    """Update, and add to the log what a run for all apps came to."""
+    said, before = len(LINES), len(DID)
+    try:
+        code = update_rounds(cfg, names, again, upgrade, retry)
+    except Exception as e:
+        cfg.record('', 'error', f'Update did not run: {e}', '\n'.join(LINES[said:]))
+        raise
+    if not names:
+        results = [h['result'] for h in DID[before:] if h['stack']]
+        missed = len(set(read_json(cfg.new_file, {}).get('unknown', [])) & set(cfg.names()))
+        counts = ((results.count('updated'), 'updated'), (results.count('undone') + results.count('error'), 'failed'),
+                  (results.count('skipped'), 'skipped'), (missed, 'not checked'))
+        # each app that changed has an entry of its own, so this one is only news when apps were missed
+        cfg.record('', 'ran', ', '.join(f'{n} {w}' for n, w in counts if n) or 'No new updates', '\n'.join(LINES[said:]), quiet=not missed, auto=retry)
+    return code
+
+
+def update_rounds(cfg, names, again, upgrade, retry):
     """Update, and go on with what had to wait: for backup time to end, or with 'retry' for a registry. Others can use
     dockback meanwhile."""
     failed, said, only, tries = False, False, None, 0
@@ -1197,7 +1318,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
     for name in names or cfg.names():
         if only is not None and name not in only:
             continue
-        st = None
+        st, began = None, len(LINES)
         try:
             st = cfg.stack(name)
             if not st.opts['enabled']:
@@ -1220,7 +1341,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
                 new = read_json(cfg.new_file, {})
                 write_json(cfg.new_file, new | {'unknown': sorted({*new.get('unknown', []), name})})
                 if names:
-                    cfg.record(name, 'error', str(e))
+                    cfg.record(name, 'error', str(e), '\n'.join(LINES[began:]))
                 continue
             result, text = 'error', str(e)
         except Exception as e:
@@ -1228,7 +1349,9 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
         log(f'{name}: {result} {text.removeprefix(name + " ")}')
         quiet = result == 'same' or text == NOT_RUNNING
         if not quiet:
-            cfg.record(name, result, text)
+            cfg.record(name, result, text, '\n'.join(LINES[began:]))
+        elif names:
+            cfg.record(name, 'checked', 'Up to date' if result == 'same' else text, quiet=True)
         failed = result == 'undone' or text == FAILED_BEFORE
         if result in ('same', 'updated') or failed and not upgrade:  # for the web page
             new = read_json(cfg.new_file, {})
@@ -1287,9 +1410,9 @@ def cmd_undo(cfg, names, yes):
     try:
         safety = st.undo(stamp)
     except Exception as e:
-        cfg.record(st.name, 'error', str(e))
+        cfg.record(st.name, 'error', str(e), '\n'.join(LINES))
         raise
-    cfg.record(st.name, 'went back', f'to the copy {stamp}')
+    cfg.record(st.name, 'went back', f'to the copy {stamp}', '\n'.join(LINES))
     with contextlib.suppress(Exception):
         look(cfg, [st.name])  # so that the web page does not call an old version up to date
     print(f'Done. To reverse this: dockback undo {st.name} {safety}')
@@ -1329,7 +1452,7 @@ def cmd_list(cfg, names):
 
 
 def main(argv):
-    conf, yes, again, retry = '/etc/dockback.toml', False, False, False
+    conf, yes, again, retry, auto = '/etc/dockback.toml', False, False, False, False
     args = []
     it = iter(argv)
     for a in it:
@@ -1341,6 +1464,8 @@ def main(argv):
             again = True
         elif a == '--retry':
             retry = True
+        elif a == '--auto':
+            auto = True
         elif a == '--version':
             print('dockback', VERSION)
             return 0
@@ -1362,7 +1487,7 @@ def main(argv):
         name = cfg.stack(names[0]).name
         paused = set(cfg.paused()) - {name} | ({name} if cmd == 'pause' else set())
         write_json(cfg.paused_file, sorted(paused))
-        cfg.record(name, 'paused' if cmd == 'pause' else 'resumed', '')
+        cfg.record(name, 'paused' if cmd == 'pause' else 'resumed', '', quiet=True)
         write_status(cfg)
     elif cmd == 'update' or cmd == 'upgrade' and len(names) == 2:
         if not retry and (until := cfg.backup_until()):
@@ -1372,7 +1497,7 @@ def main(argv):
     elif cmd in ('undo', 'recover', 'look'):
         with lock(cfg, ' '.join([cmd, *names])):
             if cmd == 'look':
-                look(cfg, names)
+                look_and_record(cfg, names, auto)
             elif cmd == 'recover':
                 try:
                     recover(cfg)
@@ -1380,6 +1505,7 @@ def main(argv):
                     name = read_json(cfg.journal, {}).get('stack', 'An app')
                     with contextlib.suppress(Problem):
                         name = cfg.stack(name).title
+                    cfg.record(read_json(cfg.journal, {}).get('stack', ''), 'error', f'Rollback failed: {e}', '\n'.join(LINES))
                     send(cfg, 'alerts', embed(name, RED, [field('Reason', str(e))],
                                                say=f'🚨 Needs attention: {name}. It may be down, and updates are on hold.'))
                     raise

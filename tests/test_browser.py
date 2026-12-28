@@ -70,13 +70,13 @@ class Browser(Base):
     def test_the_filter_and_the_place_are_kept_when_coming_back(self):
         p = self.page
         p.click('[data-show=current]')
-        p.evaluate('scrollTo(0, 150)')
+        p.evaluate('scrollTo(0, 100)')
         p.click('text=Recipes')
         p.wait_for_selector('h1:has-text("Recipes")')
         self.assertEqual((p.title(), p.evaluate('scrollY')), ('Recipes · Dockback', 0))
         p.go_back()
         p.wait_for_selector('.apps')
-        self.assertEqual((len(self.shown()), p.evaluate('scrollY'), p.title()), (6, 150, 'Dockback'))
+        self.assertEqual((len(self.shown()), p.evaluate('scrollY'), p.title()), (6, 100, 'Dockback'))
 
     def test_a_card_opens_its_app_wherever_it_is_clicked(self):
         p = self.page
@@ -121,22 +121,74 @@ class Browser(Base):
         web.Handler.job.start = start
         p.click('[data-show=current]')
         p.click('text=Update all')
-        p.wait_for_selector('text=Updating apps…')
-        p.wait_for_selector('text=Home: saving data')
+        p.wait_for_selector('.toast >> text=Updating apps…')
+        p.click('.bell')
+        p.wait_for_selector('#tray >> text=Home: saving data')
+        p.keyboard.press('Escape')
         self.assertEqual((asked, p.url), ([('update',)], self.url + '/?show=current'))
         self.assertNotIn('Documents', self.shown())
         p.fill('#find', 'wik')
         web.Handler.job.log.write_text('23:01:02 home: starting new version\n')
-        p.wait_for_selector('text=Home: starting new version')
+        p.wait_for_selector('#tray >> text=Home: starting new version', state='attached')
+        self.assertEqual(p.locator('.toast', has_text='Updating apps').count(), 1, 'said once, not at every step')
         self.assertEqual(p.input_value('#find'), 'wik')
         self.assertEqual(p.evaluate('document.activeElement.id'), 'find')
         with open(self.cfg.history_file, 'a') as f:
             f.write(json.dumps({'time': int(time.time()) + 1, 'stack': 'home', 'result': 'updated', 'text': '1 → 2'}) + '\n')
         self.cfg.journal.unlink()
         web.Handler.job.proc.code = 0
-        p.wait_for_selector('text=1 updated')
-        p.click('[aria-label=Dismiss]')
-        self.assertEqual(p.locator('.note').count(), 0)
+        p.wait_for_selector('.toast >> text=1 updated')
+        self.assertEqual(p.locator('main .note').count(), 0)
+        p.wait_for_selector('.toast >> text=1 updated', state='detached', timeout=15000)
+        self.assertEqual(p.locator('.bell').get_attribute('aria-label'), 'Notifications, 5 unread')
+
+    def test_messages_do_not_move_the_page(self):
+        p = self.page
+        web.Handler.job.start = lambda *args: False
+        place = "document.querySelector('.hero').getBoundingClientRect().top + ' ' + document.documentElement.scrollHeight"
+        before = p.evaluate(place)
+        p.click('text=Check for updates')
+        p.wait_for_selector('.toast')
+        self.assertEqual(p.evaluate(place), before)
+        box = p.locator('.toast').bounding_box()
+        self.assertLessEqual(box['y'] + box['height'], 500)
+        p.wait_for_timeout(300)
+        p.hover('.toast')  # reading takes as long as it takes
+        self.assertEqual(p.evaluate("getComputedStyle(document.querySelector('.toast')).animationPlayState"), 'paused')
+
+    def test_the_tray_and_marking_as_read(self):
+        p = self.page
+        count = lambda: p.locator('.bell .count').inner_text() if p.locator('.bell .count').is_visible() else ''  # noqa: E731
+        self.assertEqual(count(), '4')
+        p.click('.bell')
+        self.assertTrue(p.locator('#tray').is_visible())
+        p.locator('#tray .mark button').first.click()
+        self.assertEqual((count(), p.locator('#tray .mark').count()), ('3', 3))
+        for _ in range(50):
+            if len(self.cfg.unread()) == 3:
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(self.cfg.unread()), 3)
+        p.locator('#tray summary').first.click()
+        self.assertTrue(p.locator('#tray pre').first.is_visible())
+        p.mouse.click(120, 400)  # on a card: that only closes the tray
+        self.assertFalse(p.locator('#tray').is_visible())
+        self.assertEqual(p.url, self.url + '/')
+        p.click('.bell')
+        p.click('#tray >> text=All activity')
+        p.wait_for_selector('h1:has-text("Activity")')
+        self.assertFalse(p.locator('#tray').is_visible())
+        self.assertEqual((count(), p.locator('main .mark').count()), ('3', 3))
+        p.locator('main .mark button').first.click()
+        self.assertEqual((count(), p.locator('main .mark').count(), p.locator('#tray .mark').count()), ('2', 2, 2))
+        p.click('main >> text=Mark all as read')
+        self.assertEqual((count(), p.locator('.mark').count(), p.locator('main .mark-all').is_visible()), ('', 0, False))
+        with p.expect_download() as got:
+            p.click('text=Export log')
+        self.assertRegex(got.value.suggested_filename, r'^dockback-log-.*\.zip$')
+        self.assertEqual(len(self.cfg.unread()), 0)
+        p.click('.brand')
+        p.wait_for_selector('.apps')
 
     def test_saving_stays_in_place_and_a_mistake_keeps_what_was_typed(self):
         p = self.page

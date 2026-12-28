@@ -129,9 +129,13 @@ listen = ["127.0.0.1:{port}"]
     history = [(8.1, 'photos', 'updated', '1.120.0 → 1.121.0'), (8.1, 'home', 'updated', '2030.1.0 → 2030.1.2'),
                (8, 'music', 'undone', 'music 0.54.1 → 0.55.0: music is unhealthy'),
                (6, 'media', 'went back', 'to the copy ' + time.strftime('%Y-%m-%d_%H%M%S', time.localtime(now - 8 * 86400))),
-               (5.9, 'media', 'updated', 'media 10.10.0 → 10.10.3'), (3, 'wiki', 'paused', '')]
+               (5.9, 'media', 'updated', 'media 10.10.0 → 10.10.3'), (3, 'wiki', 'paused', ''),
+               (2.5, '', 'ran', 'No new updates'), (1.5, '', 'checked', '3 updates, 2 upgrades'), (0.5, '', 'checked', '3 updates, 2 upgrades'), (0.4, 'home', 'settings', 'Restore points: 3 → 4')]
+    details = 'Checked 11 apps\n\nUpdates\n  Documents: documents 2.14.3\n  Home: home 2030.1.3\n  Music: music 0.55.0\n\nUpgrades\n  Cloud: cloud 30 → 31\n'
     (copies / 'history.jsonl').write_text(''.join(json.dumps(
-        {'time': int(now - d * 86400), 'stack': s, 'result': r, 'text': t}) + '\n' for d, s, r, t in history))
+        {'time': int(now - d * 86400), 'stack': s, 'result': r, 'text': t} | ({'auto': True, 'details': details} if r in ('checked', 'ran') else {})
+        | ({'quiet': True} if r in ('checked', 'ran', 'paused', 'settings') else {})) + '\n' for d, s, r, t in history))
+    (copies / 'read.json').write_text('{"upto": 2}')
     return tmp / 'settings.toml'
 
 

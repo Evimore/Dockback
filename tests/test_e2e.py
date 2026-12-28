@@ -284,7 +284,7 @@ class LookAndPause(Case):
         self.assertVersion(2)
         self.assertEqual(json.loads(new.read_text())['updates'], {})
         history = [json.loads(x)['result'] for x in (self.tmp / 'copies' / 'history.jsonl').read_text().splitlines()]
-        self.assertEqual(history, ['paused', 'resumed', 'updated'])
+        self.assertEqual(history, ['checked', 'checked', 'paused', 'ran', 'resumed', 'updated', 'ran'])
 
         self.publish(9, breaks='sleep 1000')
         self.tool('update', code=1)

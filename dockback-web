@@ -21,6 +21,7 @@ import http.cookies
 import http.server
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -31,6 +32,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import zipfile
 import zoneinfo
 
 TOOL = pathlib.Path(__file__).resolve().parent / 'dockback'
@@ -56,6 +58,17 @@ ICON = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect widt
 <path d="M15.5 12.5v12.5H28" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="12" y="34" width="40" height="18" rx="3" fill="#e9f3f2"/><path d="M20 39v8M28 39v8M36 39v8M44 39v8" stroke="#0d3b4c" stroke-width="3"
 stroke-linecap="round"/></svg>'''
+
+
+def drawing(paths):
+    return f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths}</svg>'
+
+
+BELL = drawing('<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9"/><path d="M10 20.5a2.3 2.3 0 0 0 4 0"/>')
+TICK = drawing('<path d="m5 12.5 4.5 4.5L19 7.5"/>')
+CHECK = drawing('<path d="M20 11a8 8 0 0 0-14.3-4L4 9m0-5v5h5M4 13a8 8 0 0 0 14.3 4l1.7-2m0 5v-5h-5"/>')
+DIALS = drawing('<path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>')
+LOCK = drawing('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')
 
 CSS = '''
 :root{color-scheme:light dark;--bg:#eef3f3;--card:#fff;--ink:#10262e;--soft:#566d75;--line:#d5e0e1;--sea:#0d5c73;--sea-ink:#fff;
@@ -95,8 +108,18 @@ background:radial-gradient(120% 160% at 0 0,#1a6c86 0,#0d3b4c 60%,#0a2f3d 100%);
 .event{flex-wrap:nowrap!important;align-items:flex-start!important;justify-content:flex-start!important}.event .pic{width:36px;height:36px;font-size:1rem;flex:none!important}.event .pic img{width:26px;height:26px}
 .line{display:flex;flex-wrap:wrap;gap:.25rem .6rem;align-items:center}.event .line a{color:inherit;font-weight:700;text-decoration:none}.event .line a:hover{text-decoration:underline}
 .event time{white-space:nowrap;flex:none}.day{font-size:.95rem;color:var(--soft);margin:1.6rem 0 .6rem}
-.tabs{display:flex;gap:.4rem;margin-top:1rem}.tabs a{padding:.45rem .9rem;border-radius:2rem;text-decoration:none;color:var(--soft);font-weight:600;font-size:.9rem;min-height:36px}
-.tabs a[aria-current]{background:var(--sea);color:var(--sea-ink)}.close{position:absolute;top:.35rem;right:.35rem;margin:0!important}.close button{border:0;background:none;padding:.4rem .8rem;font-size:1.2rem;color:inherit}
+.tabs{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:1rem}.tabs a{padding:.45rem .9rem;border-radius:2rem;text-decoration:none;color:var(--soft);font-weight:600;font-size:.9rem;min-height:36px}
+.tabs a[aria-current]{background:var(--sea);color:var(--sea-ink)}
+.bell{position:relative;display:grid;place-items:center;min-width:44px;min-height:44px;padding:0!important}.bell svg{width:24px;height:24px}
+.bell .count{position:absolute;top:.2rem;left:55%;min-width:1.2rem;padding:0 .3rem;border-radius:1rem;background:var(--rust);color:#241003;font-size:.72rem;font-weight:700;line-height:1.2rem;text-align:center}
+.bell.busy::after{content:"";position:absolute;inset:.3rem;border-radius:50%;border:2px solid transparent;border-top-color:var(--rust);animation:s 1s linear infinite}
+#tray{position:fixed;inset:4rem max(.5rem,calc(50vw - 32rem)) auto auto;width:min(27rem,calc(100vw - 1rem));max-height:calc(100dvh - 5rem);margin:0;padding:0;border:1px solid var(--line);border-radius:1.1rem;background:var(--card);color:var(--ink);box-shadow:0 18px 50px #0007;overflow:hidden}
+#tray:popover-open{display:flex;flex-direction:column}#tray h2{margin:0;flex:1}#tray>.row{padding:.7rem 1rem;border-bottom:1px solid var(--line);min-height:62px;flex:none}
+#tray .list{padding:.9rem 1rem;overflow:auto;overscroll-behavior:contain}#tray .all{border:0;border-top:1px solid var(--line);border-radius:0;justify-content:center;flex:none}
+button.quiet,.button.quiet{min-height:36px;padding:.35rem .8rem;font-size:.875rem}.mark button{min-height:36px;min-width:36px;padding:0;justify-content:center;border-radius:50%;color:var(--soft)}.mark svg{width:18px;height:18px}
+.mark{margin:-.25rem 0;flex:none}[data-new] .line::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:var(--rust);flex:none}.top{display:flex;flex-wrap:wrap;gap:.7rem;align-items:center;justify-content:space-between}
+.event details{margin-top:0}.event summary{padding:.3rem 0;color:var(--soft)}.event pre{margin:.1rem 0 .4rem}
+#tray .event,#tray .state{flex-wrap:wrap!important}#tray .event>div:not(.pic){flex:1 1 0}#tray .event time{order:3;flex:1 0 100%;padding-left:calc(36px + 1rem);margin-top:-.4rem}
 .set{max-width:44rem}.set .card>input[type=hidden]+div:not(.two)>label:first-child,.set .check+.two label{margin-top:.6rem}.set .card>input[type=hidden]+div:not(.two)>label:first-child,.set input[type=hidden]+.two>div:first-child>label{margin-top:0}@media(min-width:46rem){.set input[type=hidden]+.two>div:nth-child(2)>label{margin-top:0}}.set .hint~.check,.set div+.check{margin-top:.8rem}select,input:not([type=checkbox],[type=file]){height:2.9rem}.set .hint{color:var(--soft);font-size:.875rem;margin-top:.35rem}.set .two{display:grid;gap:0 1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
 .set .save{margin-top:1.3rem}.check{display:flex;gap:.6rem;align-items:center;font-weight:600;margin:0}.check input{margin:0;width:1.25rem;height:1.25rem;min-height:0;accent-color:var(--sea);flex:none}
 .links{display:flex;flex-wrap:wrap;gap:.2rem 1rem}
@@ -111,11 +134,13 @@ code{font:.9em/1.6 ui-monospace,Menlo,Consolas,monospace;background:var(--tint);
 .app{display:flex;color:inherit;text-decoration:none;padding:.85rem 1rem;height:100%}.app{transition:border-color .15s}.app:hover{border-color:var(--sea)}
 .app strong,.app .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pic{width:42px;height:42px;flex:none;border-radius:.7rem;background:var(--tint);color:var(--sea);display:grid;place-items:center;font-weight:700;font-size:1.1rem;overflow:hidden}
-.pic img{width:30px;height:30px;object-fit:contain}
+.pic img{width:30px;height:30px;object-fit:contain}.pic svg{width:20px;height:20px}
 .pill{font-size:.78rem;font-weight:600;padding:.2rem .6rem;border-radius:1rem;white-space:nowrap;background:var(--tint);color:var(--soft);flex:none}
 .pill.go{background:var(--go-bg);color:var(--go)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.bad{background:var(--bad-bg);color:var(--bad)}
 .note{position:relative;border-radius:1rem;padding:1rem 1.1rem;margin-bottom:1rem;background:var(--tint)}.note.go{background:var(--go-bg)}.note.warn{background:var(--warn-bg)}.note.bad{background:var(--bad-bg)}
-.note form{margin-top:.8rem}.toast{position:fixed;z-index:15;left:50%;bottom:1.2rem;transform:translateX(-50%);margin:0;width:max-content;max-width:calc(100vw - 2rem);font-weight:600;box-shadow:0 8px 28px #0006}
+.toasts{position:fixed;z-index:15;inset:auto 0 max(1.2rem,env(safe-area-inset-bottom));display:grid;gap:.6rem;justify-items:center;padding:0 1rem;pointer-events:none}
+.toast{margin:0;max-width:min(34rem,100%);overflow-wrap:anywhere;padding:.8rem 1.1rem;border:1px solid var(--line);box-shadow:0 8px 28px #0006;pointer-events:auto;animation:leave 1.5s 5s forwards}
+.toast.bad{animation-delay:9s}.toast:hover,.toast:focus-within{animation-play-state:paused}@keyframes leave{to{opacity:0;visibility:hidden}}
 .loading body::before{content:"";position:fixed;z-index:30;inset:0 0 auto;height:3px;background:var(--rust);transform-origin:0;animation:load 3s .15s ease-out both}@keyframes load{from{transform:scaleX(0)}to{transform:scaleX(.9)}}
 .list{padding:0;margin:0;list-style:none}.list>li{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:space-between;padding:.85rem 0;border-top:1px solid var(--line)}
 .list>li:first-child{border-top:0;padding-top:0}.list>li:last-child{padding-bottom:0}.list>li>div{min-width:0;flex:1 1 14rem;overflow-wrap:anywhere}
@@ -131,7 +156,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.82rem/1.5 ui-monospace,Men
 .gate{max-width:25rem;margin:8vh auto 0}.gate .card{padding:1.6rem}.gate svg{width:56px;height:56px;margin-bottom:1rem}.gate button{width:100%;justify-content:center;margin-top:1.1rem}
 .ask{max-width:38rem;margin:auto;padding:1.5rem}.ask p{margin-top:.6rem}.ask ul{padding-left:1.2rem}.ask li{margin:.4rem 0}
 [hidden]{display:none!important}@media(max-width:46rem){.hero{padding:1.1rem;gap:1rem 1.2rem}}
-@media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.event.dated{flex-wrap:wrap!important}.event.dated time{flex:1 0 100%}.event.dated:has(.pic) time{padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}}
+@media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.event:is(.dated,[data-new]){flex-wrap:wrap!important}.event:is(.dated,[data-new])>div:not(.pic){flex-basis:8rem}.event:is(.dated,[data-new]) time{order:3;flex:1 0 100%}.event:is(.dated,[data-new]):has(.pic) time{padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}.tabs{gap:0}.tabs a{padding:.45rem .62rem}}
 '''
 
 SCRIPT = '''
@@ -150,9 +175,61 @@ const filter = () => {
   document.querySelector('#none').hidden = left > 0;
 };
 document.addEventListener('input', ev => { if (ev.target.id === 'find') filter(); });
-const fade = () => document.querySelectorAll('[data-fade]').forEach(note => setTimeout(() => {
-  if (!note.querySelector('details[open]')) note.remove();
-}, 8000));
+// Messages at the bottom fade by themselves (in the style sheet). Each is shown once, however often the page is built again.
+const toasts = document.createElement('div');
+toasts.id = 'toasts'; toasts.className = 'toasts'; toasts.setAttribute('aria-live', 'polite');
+toasts.addEventListener('animationend', ev => { if (ev.animationName === 'leave') ev.target.remove(); });
+const toast = note => {
+  while (toasts.children.length > 2) toasts.firstChild.remove();
+  toasts.append(note);
+};
+const pop = () => {
+  const fresh = document.querySelector('.toasts:not(#toasts)');
+  if (!fresh) return;
+  let told = [];
+  try { told = JSON.parse(sessionStorage.getItem('told')) ?? []; } catch { /* private mode */ }
+  const notes = [...fresh.children];
+  fresh.remove();
+  notes.filter(n => !told.includes(n.dataset.key)).forEach(toast);
+  try { sessionStorage.setItem('told', JSON.stringify(notes.map(n => n.dataset.key))); } catch { /* the same */ }
+  if (location.search === '?saved') history.replaceState(history.state, '', location.pathname);
+};
+// The bell: a click outside only closes the tray, whatever is under it.
+const tray = () => { try { return document.querySelector('#tray:popover-open'); } catch { return null; } };
+let outside = false;
+document.addEventListener('pointerdown', ev => { outside = !!tray() && !ev.target.closest?.('#tray, .bell'); }, true);
+document.addEventListener('click', ev => {
+  if (!outside || !ev.detail) return;
+  outside = false;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();
+}, true);
+const count = left => {
+  document.querySelectorAll('.bell').forEach(b => {
+    b.setAttribute('aria-label', 'Notifications' + (left ? `, ${left} unread` : ''));
+    b.querySelector('.count').textContent = left > 99 ? '99+' : left;
+    b.querySelector('.count').hidden = !left;
+  });
+  document.querySelectorAll('.mark-all').forEach(f => { f.hidden = !left; });
+};
+const mark = async (to, form, body) => {
+  const n = body.get('n'), all = [...document.querySelectorAll('[data-new]')];
+  const done = all.filter(li => n ? li.dataset.new === n : +li.dataset.new <= +body.get('upto'));
+  const list = form.closest('.list'), next = [...(list?.querySelectorAll('.mark button') ?? [])].find(b => form.compareDocumentPosition(b) & 4 && !form.contains(b));
+  count(n ? document.querySelector('.bell').dataset.unread -= 1 : 0);
+  for (const li of done) { li.querySelector('.mark')?.remove(); li.removeAttribute('data-new'); }
+  (next ?? form.closest('#tray')?.querySelector('.all') ?? document.querySelector('main')).focus({preventScroll: true});
+  seen.clear();
+  now = '';
+  try {
+    const answer = await fetch(to, {method: 'POST', body, headers: {Accept: 'text/plain'}}), left = await answer.text();
+    if (!answer.ok || !/^\\d+$/.test(left)) throw 0;
+    document.querySelector('.bell').dataset.unread = left;
+    count(+left);
+  } catch {
+    say('Not marked as read. Reload the page and try again.', false);
+  }
+};
 // Badges and cut-off versions explain themselves: with the mouse, a tap or the keyboard.
 const tip = document.createElement('div');
 tip.id = 'tip'; tip.hidden = true; tip.setAttribute('aria-hidden', 'true');
@@ -229,27 +306,28 @@ const read = text => new DOMParser().parseFromString(text, 'text/html');
 const seen = new Map();  // pages as they were last, to show at once while the newest is on its way
 let now = '', visits = 0, polling, turning;
 const say = (text, good) => {
-  document.querySelector('.toast')?.remove();
   const note = document.createElement('div');
   note.className = 'note toast ' + (good ? 'go' : 'bad');
   note.setAttribute('role', good ? 'status' : 'alert');
   note.textContent = text;
-  document.body.append(note);
-  setTimeout(() => note.remove(), good ? 4000 : 10000);
+  toast(note);
 };
-const put = (page, same) => {
+const put = (page, same, old) => {
   const box = document.querySelector('#find'), on = document.activeElement, words = on?.textContent, search = on === box && box?.selectionStart;
-  const open = [...document.querySelectorAll('main details')].map(d => d.open);
+  const open = [...document.querySelectorAll('details[data-k][open]')].map(d => d.dataset.k), place = tray()?.querySelector('.list').scrollTop;
+  if (old) page.querySelector('.toasts')?.remove();
   document.title = page.title;
-  document.body.replaceChildren(...page.body.childNodes, tip);
+  for (const x of [...document.body.childNodes]) if (x !== tip && x !== toasts) x.remove();  // a message that moves would start again
+  document.body.prepend(...page.body.childNodes);
   if (at && !at.isConnected) close();
   if (same) {
     const next = document.querySelector('#find');
     if (box && next) next.value = box.value;
-    document.querySelectorAll('main details').forEach((d, i) => { d.open = open[i] ?? d.open; });
+    document.querySelectorAll('details[data-k]').forEach(d => { d.open = open.includes(d.dataset.k); });
+    if (place !== undefined) { document.querySelector('#tray')?.showPopover(); document.querySelector('#tray .list').scrollTop = place; }
     if (typeof search === 'number') { next?.focus({preventScroll: true}); next?.setSelectionRange(search, search); }
     else if (words && on.matches('a, button')) {
-      [...document.querySelectorAll('main a, main button')].find(x => x.textContent === words)?.focus({preventScroll: true, focusVisible: false});
+      [...document.querySelectorAll('header a, header button, #tray a, #tray button, main a, main button')].find(x => x.textContent === words)?.focus({preventScroll: true, focusVisible: false});
     }
   }
   start();
@@ -262,7 +340,7 @@ const visit = async (to, push) => {
     if (!shown && push) { history.replaceState({y: scrollY}, ''); history.pushState(null, '', to); }
     now = text;
     if (!shown) moved = false;
-    put(read(text), shown);
+    put(read(text), shown, text === early);
     if (!shown) {
       scrollTo(0, push ? 0 : history.state?.y ?? 0);
       if (push) document.querySelector('main')?.focus({preventScroll: true});
@@ -282,27 +360,29 @@ const visit = async (to, push) => {
     if (mine === visits) document.documentElement.classList.remove('loading');
   }
 };
+const plain = text => text.replace(/ data-turn="\\d+"/, '');
 const refresh = async () => {
   const mine = visits;
   try {
     const answer = await fetch(location.href), text = await answer.text();
-    if (mine !== visits || !answer.ok || text === now || typing()) return;
+    if (mine !== visits || !answer.ok || plain(text) === plain(now) || typing()) return;
     now = text;
     put(read(text), true);
   } catch { /* the page may be restarting: try again */ } finally { poll(); }
 };
 const poll = () => {
   clearTimeout(polling);
-  if (document.querySelector('[data-busy]')) polling = setTimeout(refresh, 1500);
+  if (!document.querySelector('header')) return;
+  polling = setTimeout(() => document.hidden ? poll() : refresh(), document.querySelector('[data-busy]') ? 1500 : 60000);
 };
 document.addEventListener('submit', async ev => {
   const form = ev.target, body = new URLSearchParams(new FormData(form)), buttons = [...form.querySelectorAll('button')];
   const to = new URL(form.getAttribute('action'), location);
+  if (to.pathname === '/do/read') { ev.preventDefault(); return mark(to, form, body); }
   setTimeout(() => buttons.forEach(b => { b.disabled = true; }));
   if (!to.pathname.startsWith('/do/')) return;
   ev.preventDefault();
   const mine = ++visits;
-  if (to.pathname === '/do/dismiss') form.closest('.note').remove();
   const back = (text, good) => { say(text, good); buttons.forEach(b => { b.disabled = false; }); poll(); };
   try {
     const answer = await fetch(to, {method: 'POST', body}), text = await answer.text(), page = read(text);
@@ -323,7 +403,7 @@ document.addEventListener('submit', async ev => {
 });
 document.addEventListener('click', ev => {
   const a = ev.target.closest?.('a[href]');
-  if (!a || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || a.target || a.origin !== location.origin) return;
+  if (!a || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || a.target || a.hasAttribute('download') || a.origin !== location.origin) return;
   if (a.dataset.show) {
     ev.preventDefault();
     history.replaceState(history.state, '', a.getAttribute('aria-pressed') === 'true' ? '/' : '/?show=' + a.dataset.show);
@@ -343,13 +423,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) away = Date.now(); else if (Date.now() - away > 30000 && document.querySelector('header')) refresh();
 });
 const start = () => {
-  filter(); pictures(); fade(); upload(); cut(); poll();
+  filter(); pictures(); pop(); upload(); cut(); poll();
   clearTimeout(turning);  // the page changes by itself when backup time begins or ends
   const turn = document.querySelector('[data-turn]')?.dataset.turn;
   if (turn) turning = setTimeout(refresh, turn * 1000 + 2000);
 };
 history.scrollRestoration = 'manual';
-tips(); start(); document.fonts?.ready.then(cut);
+document.body.append(toasts); tips(); start(); document.fonts?.ready.then(cut);
 if (history.state?.y) scrollTo(0, history.state.y);
 '''
 
@@ -639,7 +719,7 @@ def look_every_day(conf, cfg):
             missed = [n for n in new.get('unknown', []) if n in cfg.names()] if time.time() - tried > 3600 else []
             if (everything or missed) and not core.running_now(cfg):
                 tried = time.time()
-                subprocess.run([sys.executable, TOOL, '--config', conf, 'look', *([] if everything else missed)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run([sys.executable, TOOL, '--config', conf, '--auto', 'look', *([] if everything else missed)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as x:  # such as a mistake in the settings: go on when it is gone
             core.log(f'daily check: {type(x).__name__}: {x}')
 
@@ -680,7 +760,16 @@ def next_run():
 
 STARTS_UPDATE = 'update-all', 'update', 'again', 'upgrade'
 RESULTS = {'updated': ('Updated', 'go'), 'undone': ('Update failed', 'bad'), 'error': ('Error', 'bad'), 'skipped': ('Skipped', ''),
-           'went back': ('Rolled back', 'warn'), 'paused': ('Paused', ''), 'resumed': ('Resumed', '')}
+           'went back': ('Rolled back', 'warn'), 'paused': ('Paused', ''), 'resumed': ('Resumed', ''), 'checked': ('Checked', ''),
+           'settings': ('Settings changed', ''), 'blocked': ('Blocked', 'bad'), 'not sent': ('Not sent', 'bad')}
+# entries that are not about an app: what they are called, and their picture
+ABOUT = {'checked': ('Checked for updates', CHECK), 'ran': ('Update all', CHECK), 'settings': ('Settings changed', DIALS), 'password': ('Password changed', LOCK),
+         'link': ('Password link created', LOCK), 'login': ('Logged in', LOCK), 'blocked': ('Login', LOCK), 'not sent': ('Discord message', BELL),
+         'test': ('Discord test sent', BELL), 'started': ('Log started', DIALS)}
+SHOW = {'updates': ('Updates', ('updated', 'went back', 'undone', 'skipped', 'ran')), 'checks': ('Checks', ('checked',)),
+        'problems': ('Problems', ('undone', 'error', 'skipped', 'blocked', 'not sent')),
+        'settings': ('Settings', ('settings', 'password', 'link', 'login', 'blocked', 'paused', 'resumed', 'test', 'started'))}
+UNITS = 'dockback', 'dockback-web', 'dockback-recover'
 
 
 class Page:
@@ -690,8 +779,10 @@ class Page:
         self.cfg, self.job, self.csrf, self.done = cfg, job, csrf, saved
         self.zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
         self.busy = core.running_now(cfg) or (' '.join(job.args) if job.running() else None)
+        self.stuck = None if self.busy or not cfg.journal.exists() else core.read_json(cfg.journal, {}).get('stack', '')
         self.until = cfg.backup_until()
         self.looked = core.read_json(cfg.new_file, {}).get('time')
+        self.unread = cfg.unread()
 
     def apps(self):
         """All apps, with the one that is being worked on marked as such: its containers say little halfway through."""
@@ -704,6 +795,11 @@ class Page:
                     a |= {'word': word, 'kind': 'warn', 'updates': [], 'upgrades': []}
                     for p in a['parts']:
                         p |= {'word': word, 'kind': 'warn', 'update': '', 'upgrade': '', 'ours': False}
+        elif self.stuck:
+            for a in apps:
+                if a['name'] == self.stuck:
+                    a |= {'word': 'Needs attention', 'kind': 'bad', 'updates': [], 'upgrades': [], 'news': None}
+            apps.sort(key=lambda a: a['name'] != self.stuck)
         return apps
 
     def title(self, name):
@@ -740,10 +836,10 @@ class Page:
         return {'look': f'Checking {rest} for updates' if rest else 'Checking for updates', 'undo': f'Rolling back {rest}',
                 'upgrade': f'Upgrading {rest}', 'recover': 'Rolling back'}.get(cmd, f'Updating {rest or "apps"}') + '…'
 
-    def local(self, log):
+    def local(self, log, at=None):
         """The log has the server's clock, the page has the owner's."""
         def shown(m):
-            t = datetime.datetime.combine(datetime.date.today(), datetime.time.fromisoformat(m[0]))
+            t = datetime.datetime.combine(datetime.date.fromtimestamp(at or time.time()), datetime.time.fromisoformat(m[0]))
             return f'{t.astimezone(self.zone):%H:%M:%S}'
         return re.sub(r'^\d\d:\d\d:\d\d(?= )', shown, log, flags=re.M)
 
@@ -768,7 +864,7 @@ class Page:
             return (f'{name} rolled back', '', True) if good else (f'Rollback failed: {name}', last, False)
         if cmd == 'recover' and good:
             return 'Rollback finished', '', True
-        rows = [h for h in self.cfg.history(limit=200) if h['time'] >= self.job.started and h['result'] in ('updated', 'undone', 'error', 'skipped')]
+        rows = [h for h in self.cfg.history(limit=200) if h['time'] >= self.job.started and h['stack'] and h['result'] in ('updated', 'undone', 'error', 'skipped')]
         if name and rows:
             h = rows[0]
             head = {'updated': f'{name} updated', 'undone': f'Update failed: {name}',
@@ -785,35 +881,65 @@ class Page:
             return f'{missed} app{"s" * (missed != 1)} not checked', 'The registry limit was reached or it did not answer.', False
         return (f'{name} is up to date' if name else 'No new updates', '', True) if good else ('Action failed', last, False)
 
-    def notices(self):
-        out = ''
+    def states(self):
+        """What goes on now, for the tray and as messages: a name for each, color, headline, text and button."""
+        out = []
         if self.busy:
             log = self.job.text() if self.job.running() else ''
-            out = (f'<div class="note" data-busy role="status"><div class="row"><span class="spin"></span><strong>{e(self.doing(self.busy))}'
-                   f'</strong></div><p class="small soft">{e(self.step(log))}You can close this page.</p>{self.details(log)}</div>')
-        elif self.cfg.journal.exists():
-            title = self.title(core.read_json(self.cfg.journal, {}).get('stack', 'An app'))
-            out = (f'<div class="note bad" role="alert"><strong>Needs attention: {e(title)}</strong><p>An update failed and could not be '
-                   'rolled back. Updates are on hold.</p>' + self.button('Retry rollback', 'recover', 'main') + '</div>')
-        elif self.job.ended:
-            head, text, good = self.outcome()
-            if time.time() - self.job.ended < (30 if good else 600):  # good news leaves by itself
-                out = (f'<div class="note {"go" if good else "bad"}" role="status"{" data-fade" if good else ""}><strong>{e(head)}</strong>'
-                       f'<p class="small">{e(text)}</p>{self.details(self.job.text())}<form class="close" method="post" action="/do/dismiss">'
-                       f'<input type="hidden" name="csrf" value="{self.csrf}"><button aria-label="Dismiss">×</button></form></div>')
+            out.append((f'busy {self.busy}', '', self.doing(self.busy), self.step(log), ''))
+        elif self.stuck is not None:
+            out.append(('stuck', 'bad', f'Needs attention: {self.title(self.stuck) or "An app"}', 'An update failed and could not be rolled back. Updates are on hold.',
+                        self.button('Retry rollback', 'recover', 'main')))
         waits = core.waiting_now(self.cfg)
         if waits and self.until:
             names = [self.title(n) for n in waits.get('apps') or []]
-            head = f'{len(names)} update{"s" * (len(names) != 1)} waiting' if names else 'Auto-update waiting'
-            out += (f'<div class="note" role="status"><strong>{head}</strong><p class="small">{e(", ".join(names) + ". " if names else "")}'
-                    f'Continues at {self.clock(self.until)}, after backup time.</p></div>')
-        if self.done:
-            out += '<div class="note go toast" role="status" data-fade>Saved</div>'
+            out.append(('waits', '', f'{len(names)} update{"s" * (len(names) != 1)} waiting' if names else 'Auto-update waiting',
+                        f'{", ".join(names) + ". " if names else ""}Continues at {self.clock(self.until)}, after backup time.', ''))
         return out
 
-    def details(self, log):
-        log = self.local(log)
-        return f'<details><summary class="small">Details</summary><pre>{e(log)}</pre></details>' if log else ''
+    def toasts(self):
+        """Messages that come up at the bottom and fade. The script shows each one once."""
+        notes = [(key, kind, head, '' if key.startswith('busy') else text) for key, kind, head, text, _ in self.states()]
+        if not self.busy and self.job.ended and time.time() - self.job.ended < 30:
+            head, text, good = self.outcome()
+            notes.append((f'done {self.job.started}', 'go' if good else 'bad', head, text))
+        if self.done:
+            notes.append((f'saved {time.time()}', 'go', 'Saved', ''))
+        return '<div class="toasts">' + ''.join(
+            f'<div class="note toast {kind}" data-key="{e(key)}" role="{"alert" if kind == "bad" else "status"}"><strong>{e(head)}</strong>'
+            + (f'<p class="small">{e(text)}</p>' if text else '') + '</div>' for key, kind, head, text in notes) + '</div>'
+
+    def bell(self):
+        n = len(self.unread)
+        return (f'<button type="button" class="bell{" busy" if self.busy else ""}" popovertarget="tray" data-unread="{n}" aria-label="Notifications{f", {n} unread" if n else ""}">'
+                f'{BELL}<span class="count" aria-hidden="true"{"" if n else " hidden"}>{n if n < 100 else "99+"}</span></button>')
+
+    def mark_all(self):
+        newest = next((h['n'] for h in self.cfg.history(limit=1)), 0)
+        return (f'<form class="mark-all" method="post" action="/do/read"{"" if self.unread else " hidden"}><input type="hidden" name="csrf" value="{self.csrf}">'
+                f'<input type="hidden" name="upto" value="{newest}"><button class="quiet">Mark all as read</button></form>')
+
+    def tray(self):
+        """What goes on now and the newest entries. Of the checks that found nothing new only the last one is here."""
+        rows, routine = [], 0
+        for h in self.cfg.history(limit=300):
+            if h.get('quiet') and h['result'] in ('checked', 'login'):
+                routine += h['result'] == 'checked'
+                if routine != 1 or h['result'] == 'login':
+                    continue
+            rows.append(h)
+            if len(rows) == 20:
+                break
+        now = ''.join(f'<li class="state"{" data-busy" if key.startswith("busy") else ""}>{"<span class=spin></span>" if key.startswith("busy") else ""}'
+                      f'<div><strong>{e(head)}</strong>{f"""<p class="small">{e(text)}</p>""" if text else ""}</div>{button}</li>'
+                      for key, _, head, text, button in self.states())
+        return (f'<div id="tray" popover role="dialog" aria-label="Notifications"><div class="row"><h2>Notifications</h2>{self.mark_all()}</div>'
+                f'<ul class="list" tabindex="-1">{now}{self.history_rows(rows) or ("" if now else "<li>No activity yet</li>")}</ul>'
+                '<a class="button all" href="/activity">All activity</a></div>')
+
+    def details(self, h):
+        log = self.local(h.get('details', ''), h['time'])
+        return f'<details data-k="{h["n"]}"><summary class="small">Details</summary><pre>{e(log)}</pre></details>' if log else ''
 
     @staticmethod
     def badge(text, about, kind, link=''):
@@ -826,6 +952,7 @@ class Page:
         waits, word = '', app['word']
         about = {'Update failed': app['last'] and self.what(app['last']), 'Paused': 'Auto-updates skip this app.',
                  'Rolled back': 'Auto-updates skip this version.', 'Stopped': 'Only running apps are updated.',
+                 'Needs attention': 'An update failed and could not be rolled back. Updates are on hold.',
                  'Not checked': 'The registry limit was reached or it did not answer. Retries every hour.' if self.looked else ''}.get(word)
         if word in ('Unhealthy', 'Restarting'):
             about = '\n'.join(p['name'] for p in app['parts'] if p['kind'] == 'bad')
@@ -870,19 +997,36 @@ class Page:
                     return f'Back to the version from {saved}'
         return text or {'paused': 'Auto-updates skip this app', 'resumed': 'Auto-updates include this app again'}.get(h['result'], '')
 
+    def called(self, h):
+        """The name of an entry: its app, or what else it is about."""
+        if h['stack']:
+            return self.title(h['stack'])
+        if h.get('auto') and h['result'] in ('checked', 'ran'):
+            return 'Automatic check' if h['result'] == 'checked' else 'Auto-update'
+        return ABOUT.get(h['result'], ('Dockback', ''))[0]
+
+    def word(self, h):
+        """Its badge and color. Without an app the name says it all, unless something is wrong."""
+        word, kind = RESULTS.get(h['result'], (h['result'], ''))
+        return (word, kind) if h['stack'] or kind == 'bad' else ('', '')
+
     def history_rows(self, rows, titles=True, clock=False):
         out, names = '', self.cfg.names()
         for h in rows:
-            word, kind = RESULTS.get(h['result'], (h['result'], ''))
-            app, who, picture = h['stack'], '', ''
+            word, kind = self.word(h)
+            app, who, picture, new = h['stack'], '', '', h['n'] in self.unread
+            title = self.called(h)
             if titles:
-                title = self.title(app)
                 here = app in names and self.cfg.stack(app).opts['enabled']
                 who = f'<a href="/app/{q(app)}">{e(title)}</a>' if here else f'<strong>{e(title)}</strong>'
-                picture = self.picture({'name': app, 'title': title, 'icon': self.cfg.stack(app).opts['icon'] if here else ''})
-            at = self.when(h['time'])
-            out += (f'<li class="event{"" if clock else " dated"}">{picture}<div><div class="line">{who}<span class="pill {kind}">{e(word)}</span></div>'
-                    f'<p class="small">{e(self.what(h))}</p></div><time class="small soft">{at.split(", ")[-1] if clock else at}</time></li>')
+                picture = (self.picture({'name': app, 'title': title, 'icon': self.cfg.stack(app).opts['icon'] if here else ''}) if app else
+                           f'<div class="pic" aria-hidden="true">{ABOUT.get(h["result"], ("", CHECK))[1]}</div>')
+            at, what = self.when(h['time']), self.what(h)
+            badge = f'<span class="pill {kind}">{e(word)}</span>' if word else ''
+            mark = (f'<form class="mark" method="post" action="/do/read"><input type="hidden" name="csrf" value="{self.csrf}"><input type="hidden" name="n" value="{h["n"]}">'
+                    f'<button title="Mark as read" aria-label="Mark as read: {e(f"{title}, {word}" if word else title)}">{TICK}</button></form>') if new else ''
+            out += (f'<li class="event{"" if clock else " dated"}"{f""" data-new="{h["n"]}" """ if new else ""}>{picture}<div><div class="line">{who}{badge}</div>'
+                    + (f'<p class="small">{e(what)}</p>' if what else '') + f'{self.details(h)}</div><time class="small soft">{at.split(", ")[-1] if clock else at}</time>{mark}</li>')
         return out
 
     def home(self, show=''):
@@ -902,7 +1046,7 @@ class Page:
         times = ''.join(f'<p class="small soft">{line}</p>' for line in ([f'Checked {self.when(looked, inside=True)}'] if looked else []) +
                            [f'<a href="/settings">{f"Auto-update {self.when(coming, inside=True)}" if coming else "Auto-updates off"}</a>'] +
                            ([f'Backup time until {self.clock(self.until)}'] if self.until else []) +
-                           ([] if self.cfg.notify.get('alerts_file') else ['<a href="/settings">Notifications off</a>']))
+                           ([] if self.cfg.notify.get('alerts_file') else ['<a href="/settings">Discord messages off</a>']))
         buttons = ''
         if ready:
             buttons = (self.button('Update all', 'update-all', 'main') if len(ready) > 1 else
@@ -911,7 +1055,6 @@ class Page:
         cards = ''.join(
             f'<li data-in="{" ".join(groups[a["name"]])}"{" hidden" if show in lines and show not in groups[a["name"]] else ""}><div class="card app">{self.picture(a)}<div><strong><a href="/app/{q(a["name"])}">{e(a["title"])}</a></strong>'
             f'<a class="small version" tabindex="-1" href="/app/{q(a["name"])}">{e(a["version"])}</a></div>{self.badges(a, "/app/" + q(a["name"]))}</div></li>' for a in apps)
-        recent = self.history_rows(self.cfg.history(limit=5))
         filters = ''.join(f'<a role="button" class="pill {kind}" href="/?show={k}" data-show="{k}" aria-pressed="{str(k == show).lower()}">{len(found)} {text.format(s="s" * (len(found) != 1))}</a>'
                           for k, (kind, text, found) in lines.items())
         check = self.button('Check for updates', 'look', '' if ready or looked else 'main')
@@ -919,13 +1062,12 @@ class Page:
                f'<div class="act"><div class="row">{buttons}{check}</div><div>{times}</div></div>') if apps else (
             f'<div><strong>No apps found</strong><p>There is no compose file in the folders of {e(" or ".join(map(str, self.cfg.stacks_dirs)))}. '
             'Set stacks_dir in the settings file to the folder that holds one folder for each app.</p></div>')
-        top = f'{self.notices()}<h1 class="hide">Dockback</h1><section class="card hero" aria-label="Summary">{top}</section>'
+        top = f'<h1 class="hide">Dockback</h1><section class="card hero" aria-label="Summary">{top}</section>'
         if not apps:
             return 'Dockback', top
         return 'Dockback', (f'{top}'
             f'<div class="bar"><h2>Apps</h2><input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
-            f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>'
-            + ('' if not recent else f'<h2>Recent activity</h2><div class="card"><ul class="list">{recent}</ul></div>'))
+            f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>')
 
     def app(self, name, wrong='', typed=None):
         """'typed' is what was filled in when it could not be saved."""
@@ -937,6 +1079,8 @@ class Page:
         if a['news']:
             failed, back = a['word'] == 'Update failed', (a['last'] or {}).get('result') == 'went back'
             actions = self.button('Retry update' if failed else 'Update', 'again' if failed or back else 'update', 'main', name=name)
+        elif a['name'] == self.stuck:
+            actions = self.button('Retry rollback', 'recover', 'main')
         elif a['on']:
             actions = self.button('Check for updates', 'look', 'main', name=name)
         actions += self.button('Resume updates' if a['paused'] else 'Pause updates', 'resume' if a['paused'] else 'pause', name=name)
@@ -950,7 +1094,7 @@ class Page:
         if a['parts'] and a['parts'][0]['notes']:
             site += f'<a href="{e(a["parts"][0]["notes"])}" rel="noopener" target="_blank">Release notes ↗</a>'
         return a['title'], (
-            f'{self.notices()}<a href="/" class="small">← Apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1><div class="links">{site}</div></div>'
+            f'<a href="/" class="small">← Apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1><div class="links">{site}</div></div>'
             f'{self.badges(a)}</div><div class="row">{actions}</div>'
             f'<h2>Services</h2><div class="card"><ul class="list">{parts or "<li>No containers</li>"}</ul></div>'
             '<h2>Restore points</h2><div class="card">' + (f'<ul class="list">{copies}</ul>' if copies else
@@ -966,7 +1110,7 @@ class Page:
 
     def question(self, title, text, points, button, back):
         items = ''.join(f'<li>{p}</li>' for p in points)
-        return title, (f'{self.notices()}<section class="card ask"><h1>{e(title)}</h1><p>{text}</p>'
+        return title, (f'<section class="card ask"><h1>{e(title)}</h1><p>{text}</p>'
                        f'<ul>{items}</ul><div class="row">{button}<a class="button" href="{e(back)}">Cancel</a></div></section>')
 
     def back(self, name, stamp):
@@ -991,19 +1135,54 @@ class Page:
             'Data is saved first. A failed upgrade rolls back automatically.', f'{e(st.title)} is offline until it finishes.'],
             self.button(f'Upgrade to {number}', 'upgrade', 'main', name=name, service=service), f'/app/{q(name)}')
 
-    def history(self, show=''):
-        wanted = {'updates': ('updated', 'went back'), 'problems': ('undone', 'error', 'skipped')}.get(show, tuple(RESULTS))
+    def history(self, show='', before=None):
+        if show not in SHOW:
+            show = ''
         tabs = ''.join(f'<a href="/activity{"?show=" + k if k else ""}"{" aria-current=page" if k == show else ""}>{v}</a>'
-                       for k, v in (('', 'All'), ('updates', 'Updates'), ('problems', 'Problems')))
+                       for k, v in [('', 'All'), *((k, v[0]) for k, v in SHOW.items())])
+        rows = [h for h in self.cfg.history(limit=None) if (not before or h['n'] < before) and (
+            not show or h['result'] in SHOW[show][1] or show == 'problems' and h['result'] in ('checked', 'ran') and 'not checked' in h['text'])]
         days = {}
-        for h in self.cfg.history(limit=300):
-            if h['result'] in wanted or not show:
-                days.setdefault(self.when(h['time']).rsplit(', ', 1)[0], []).append(h)
-        out = ''.join(f'<h2 class="day">{day}</h2><div class="card"><ul class="list">{self.history_rows(rows, clock=True)}</ul></div>'
-                      for day, rows in days.items())
-        nothing = 'No problems' if show == 'problems' else 'No activity yet'
-        return 'Activity', (f'{self.notices()}<h1>Activity</h1><nav class="tabs" aria-label="Show">{tabs}</nav>'
+        for h in rows[:100]:
+            days.setdefault(self.when(h['time']).rsplit(', ', 1)[0], []).append(h)
+        out = ''.join(f'<h2 class="day">{day}</h2><div class="card"><ul class="list">{self.history_rows(entries, clock=True)}</ul></div>'
+                      for day, entries in days.items())
+        if len(rows) > 100:
+            out += f'<br><a class="button" href="/activity?{f"show={show}&amp;" if show else ""}before={rows[99]["n"]}">Older</a>'
+        nothing = 'No problems' if show == 'problems' else 'No activity yet' if not show else 'Nothing yet'
+        return 'Activity', (f'<div class="top"><h1>Activity</h1><div class="row">{self.mark_all()}<a class="button quiet" href="/export" download>Export log</a></div></div>'
+                            f'<nav class="tabs" aria-label="Show">{tabs}</nav>'
                             + (out or f'<h2 class="day"></h2><div class="card"><p class="soft">{nothing}</p></div>'))
+
+    def export(self):
+        """Everything that was saved since Dockback was installed, as a zip file."""
+        rows = [h | {k: core.mask(h[k]) for k in ('text', 'details') if k in h} for h in self.cfg.history(limit=None)[::-1]]
+        date = lambda t: f'{datetime.datetime.fromtimestamp(t, self.zone):%Y-%m-%d %H:%M:%S}'  # noqa: E731
+        text = ''
+        for h in rows:
+            what = self.what(h)
+            text += f'{date(h["time"])}  {". ".join(x for x in (self.called(h) + (f": {self.word(h)[0]}" if self.word(h)[0] else ""), what) if x)}\n'
+            text += ''.join(f'    {line}\n' for line in self.local(h.get('details', ''), h['time']).splitlines())
+        try:
+            p = subprocess.run(['journalctl', '--no-pager', '-q', '-o', 'short-iso', *(x for u in UNITS for x in ('-u', u))], capture_output=True, text=True,
+                               errors='replace', timeout=60)
+            system = core.mask(p.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            system = ''
+        began = next((h['time'] for h in rows if h['result'] == 'started'), None)
+        about = (f'Dockback log, exported {date(time.time())}\n\nactivity.txt    Every entry of the activity page, oldest first.\n'
+                 'activity.jsonl  The same, for other programs.\n'
+                 'service.txt     What the system keeps of the output of the Dockback services. It deletes old output by itself.\n\n'
+                 + (f'First entry: {date(rows[0]["time"])}\n' if rows else 'There are no entries yet.\n')
+                 + (f'Before {date(began)} only updates, rollbacks and pauses were saved: no checks, automatic runs, settings or details.\n'
+                    if began and rows[0]['time'] < began else '')
+                 + 'Details of checks that found nothing new can be missing when they are older than a month.\nPasswords, tokens and webhook addresses are replaced by ***.\n')
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+            for name, content in (('README.txt', about), ('activity.txt', text), ('service.txt', system),
+                                  ('activity.jsonl', ''.join(json.dumps({k: v for k, v in h.items() if k != 'n'}, ensure_ascii=False) + '\n' for h in rows))):
+                z.writestr(name, content)
+        return out.getvalue()
 
     # --- settings
 
@@ -1074,9 +1253,9 @@ class Page:
             rows += f'<li>{e(str(x))}</li>'
         test = self.button('Send test', 'test') if n.get('alerts_file') or n.get('updates_file') else ''
         return 'Settings', (
-            f'{self.notices()}<h1>Settings</h1><div class="set">'
+            '<h1>Settings</h1><div class="set">'
             + (f'<br><p class="note bad" role="alert">{e(wrong)}</p>' if wrong else '')
-            + f'<h2>Updates</h2>{self.form("save-updates", out)}<h2>Notifications</h2>{self.form("save-notify", hooks)}'
+            + f'<h2>Updates</h2>{self.form("save-updates", out)}<h2>Discord</h2>{self.form("save-notify", hooks)}'
             + (f'<br>{test}' if test else '')
             + (f'<h2>Not managed</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else '')
             + '<h2>Password</h2>' + self.form('save-password', '<input type="hidden" name="username" value="dockback" autocomplete="username"><div class="two">'
@@ -1119,16 +1298,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.answer('', 303, Location=where, **headers)
 
     def page(self, title, body, code=200, nav=True):
-        links, seconds = '', self.cfg.backup_turns() if nav and self.command == 'GET' else None
+        links, tray, seconds = '', '', self.cfg.backup_turns() if nav and self.command == 'GET' else None
         turn = f' data-turn="{seconds:.0f}"' if seconds else ''
         if nav:
+            now = Page(self.cfg, self.job, self.session['csrf'], self.command == 'GET' and self.path.endswith('?saved'))
+            tray = now.tray() + now.toasts()
             here = lambda p: ' aria-current="page"' if self.path.split('?')[0] == p else ''  # noqa: E731
-            links = (f'<header><div><a class="brand" href="/">{ICON}Dockback</a><nav><a href="/"{here("/")}>Apps</a>'
-                     f'<a href="/activity"{here("/activity")}>Activity</a><a href="/settings"{here("/settings")}>Settings</a></nav></div></header>')
+            links = (f'<header><div><a class="brand" href="/">{ICON}Dockback</a><nav>{now.bell()}<a href="/settings"{here("/settings")}>Settings</a></nav></div></header>')
         self.answer('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
                     f'<title>{e(title)}{"" if "Dockback" in title else " · Dockback"}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.json">'
                     '<meta name="theme-color" content="#0d3b4c"><link rel="stylesheet" href="/style.css"><script src="/script.js" defer></script></head>'
-                    f'<body><a class="skip" href="#main">Skip to content</a>{links}<main id="main" tabindex="-1"{turn}>{body}</main></body></html>', code)
+                    f'<body><a class="skip" href="#main">Skip to content</a>{links}<main id="main" tabindex="-1"{turn}>{body}</main>{tray}</body></html>', code)
 
     def message(self, title, text, code, button='Back to apps', where='/'):
         text = re.sub(r'"?(sudo [\w-]+ [\w -]*[\w-])"?', r'<code>\1</code>', html.escape(text, quote=False))
@@ -1204,13 +1384,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.session:
             return self.login_page()
         query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
-        page = Page(self.cfg, self.job, self.session['csrf'], 'saved' in query)
+        page = Page(self.cfg, self.job, self.session['csrf'])
         known = self.cfg.names()
         found = None
         if url.path == '/':
             found = page.home(query.get('show', [''])[0])
         elif url.path == '/activity':
-            found = page.history(query.get('show', [''])[0])
+            before = query.get('before', [''])[0]
+            found = page.history(query.get('show', [''])[0], int(before) if re.fullmatch('[0-9]{1,9}', before) else None)
+        elif url.path == '/export':
+            name = f'dockback-log-{datetime.datetime.now(page.zone):%Y-%m-%d}.zip'
+            return self.answer(page.export(), kind='application/zip', Content_Disposition=f'attachment; filename="{name}"')
         elif url.path == '/settings':
             found = page.settings()
         elif path[0] == 'icon' and len(path) == 2 and path[1] in known:
@@ -1267,7 +1451,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.login_page('Too many attempts. Try again in 5 minutes.', 429)
             if not token:
                 core.log('web page: wrong password')
+                self.note_block()
                 return self.login_page('Wrong password.', 401)
+            self.cfg.record('', 'login', '', quiet=True)
             return self.go('/', Set_Cookie=self.set_cookie(token, SESSION_DAYS * 86400))
         if self.path == '/send-link':
             return self.send_link()
@@ -1277,6 +1463,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.setup_page(code, f'Use at least {MIN_PASSWORD} characters.')
             if not self.login.set_password(code, password):
                 return self.setup_page('')
+            self.cfg.record('', 'password', 'Set with a one-time link. All devices were logged out.')
             return self.go('/', Set_Cookie=self.set_cookie(self.login.new_session(), SESSION_DAYS * 86400))
         if not self.session:
             return self.go('/')
@@ -1294,6 +1481,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 Handler.cfg = core.Config(self.conf)
                 return self.page(*Page(self.cfg, self.job, self.session['csrf']).settings(str(x)), code=400)
         self.act(what, form)
+
+    def note_block(self):
+        """Someone who keeps guessing must not fill the log: only the first time in a day counts as unread."""
+        if self.login.blocked():
+            quiet = any(h['result'] == 'blocked' and h['time'] > time.time() - 86400 for h in self.cfg.history(limit=1000))
+            self.cfg.record('', 'blocked', '5 wrong passwords. No logins for 5 minutes.', quiet=quiet)
+
+    def note(self, stack, *changes):
+        """Add to the log which settings were changed: texts, or a name with the old and the new value."""
+        said = [c if isinstance(c, str) else f'{c[0]}: {c[1] or "none"} → {c[2] or "none"}' for c in changes if c and (isinstance(c, str) or c[1] != c[2])]
+        if said:
+            self.cfg.record(stack, 'settings', '. '.join(said), quiet=True)
 
     def change(self, edit):
         """Change the page's own settings. Nothing is kept if dockback would refuse them."""
@@ -1347,6 +1546,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except core.Problem:
             raise core.Problem('Backup time needs times such as 02:00.') from None
         base, old_zone = self.cfg.from_file, self.cfg.web.get('timezone', '')
+        old = self.cfg
+        old_backup = '-'.join(f'{t:%H:%M}' for t in old.backup or ())
+        plan_text = lambda p: f'{p["day"] or "every day"} {p["time"]}' if p['on'] else 'off'  # noqa: E731
 
         def edit(page):
             self.put(page, 'min_free_gb', free, base.get('min_free_gb', 10))
@@ -1355,10 +1557,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.put(page.setdefault('defaults', {}), key, value, base.get('defaults', {}).get(key, core.DEFAULTS[key]))
             self.put(page.setdefault('web', {}), 'timezone', zone, base.get('web', {}).get('timezone', ''))
         self.change(edit)
+        changes = [('Restore points for each app', old.defaults['keep'], keep), ('Minutes to become healthy', f'{old.defaults["timeout"] / 60:g}', f'{timeout / 60:g}'),
+                   ('Free disk space to keep (GB)', f'{old.min_free / 10**9:g}', f'{free:g}'), ('Time zone', old_zone, zone), ('Backup time', old_backup, backup)]
         if plan:
             want = {'on': form.get('on') == '1', 'day': None if day == 'custom' else day, 'time': plan['time'] if day == 'custom' else at}
             if want != plan or zone != old_zone and day != 'custom':
                 set_schedule(want['on'], want['day'], want['time'], zone)
+                changes.append(('Auto-updates', plan_text(plan), plan_text(want)))
+        self.note('', *changes)
         self.go('/settings?saved')
 
     def save_notify(self, form):
@@ -1378,12 +1584,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     f.write(address + '\n')
                 os.replace(tmp, file)
                 files[kind + '_file'] = str(file)
-        base = self.cfg.from_file.get('notify', {})
+        base, old_mention = self.cfg.from_file.get('notify', {}), self.cfg.notify.get('mention', '')
 
         def edit(page):
             for key, value in (files | {'mention': mention}).items():
                 self.put(page.setdefault('notify', {}), key, value, base.get(key, ''))
         self.change(edit)
+        self.note('', hooks['alerts'] and 'Webhook for problems replaced', hooks['updates'] and 'Webhook for results replaced',
+                  mention != old_mention and 'Discord user ID changed')
         self.go('/settings?saved')
 
     def save_password(self, form):
@@ -1392,7 +1600,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise core.Problem(f'Use at least {MIN_PASSWORD} characters.')
         token, blocked = self.login.change_password(form.get('now', '')[:200], new)
         if not token:
+            if not blocked:
+                self.note_block()
             raise core.Problem('Too many attempts. Try again in 5 minutes.' if blocked else 'Wrong password.')
+        self.cfg.record('', 'password', 'Changed on the page. Other devices were logged out.')
         self.go('/settings?saved', Set_Cookie=self.set_cookie(token, SESSION_DAYS * 86400))
 
     def save_app(self, name, form):
@@ -1413,7 +1624,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             icon = before
         new = {'title': title[:80], 'link': link, 'icon': icon, 'exclude': folders,
                'timeout': int(self.number(form, 'timeout', 1, 120, 'Time to become healthy') * 60)}
+        old = self.cfg.stack(name).opts
         self.change_app(name, new)
+        self.note(name, ('Name', old['title'], new['title']), ('Address', old['link'], link), icon != before and 'Icon changed',
+                  ('Folders left out of restore points', ', '.join(old['exclude']), ', '.join(folders)),
+                  ('Minutes to become healthy', f'{old["timeout"] / 60:g}', f'{new["timeout"] / 60:g}'))
         self.go(f'/app/{q(name)}?saved')
 
     def icon_file(self, name):
@@ -1455,6 +1670,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.message('Discord not set up', 'Add a webhook in the settings first.', 400)
         if not all(ok):
             return self.message('Discord not reachable', 'Check the webhook addresses in the settings.', 502)
+        self.cfg.record('', 'test', '', quiet=True)
         self.message('Test sent', 'Check your Discord channels.', 200)
 
     def send_link(self):
@@ -1467,12 +1683,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")])):
             self.login.drop_link(link)  # nobody has it, so it must not count towards the limit
             return self.message('Discord not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)
+        self.cfg.record('', 'link', 'Sent to Discord. It works once, for an hour.')
         self.message('Link sent', 'Check your Discord alerts channel. The link works once, for an hour.', 200)
 
     def act(self, what, form):
         name = form.get('name', '')
-        if what == 'dismiss':
-            self.job.ended, self.job.proc = None, None if not self.job.running() else self.job.proc
+        if what == 'read':
+            n, upto = (int(form[k]) if re.fullmatch('[0-9]{1,9}', form.get(k, '')) else None for k in ('n', 'upto'))
+            self.cfg.mark_read(n, upto)
+            if self.headers.get('Accept') == 'text/plain':
+                return self.answer(str(len(self.cfg.unread())), kind='text/plain')
             before = urllib.parse.urlsplit(self.headers.get('Referer', '')).path
             return self.go(before if re.fullmatch(r'/(activity|settings|app/[\w.%~-]+)', before) else '/')
         if what == 'test':
@@ -1494,6 +1714,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.page(*found, code=400) if found else self.message('Action failed', str(x), 400)
             if what in ('manage', 'unmanage'):
                 self.change_app(name, {'enabled': what == 'manage'})
+                self.note(name, 'Managed by Dockback' if what == 'manage' else 'No longer managed by Dockback')
                 return self.go('/settings?saved')
             if what in ('pause', 'resume'):
                 core.main(['--config', self.conf, what, name])
@@ -1530,7 +1751,11 @@ def main(argv):
         raise core.Problem('"url" under [web] must be like https://dockback.example.com, without a path')
     os.umask(0o077)
     login = Login(cfg)
+    if not cfg.read_file.exists():  # an update from a version that did not count what is unread, or the first start
+        cfg.mark_read(upto=max((h['n'] for h in cfg.history(limit=1)), default=0))
+        cfg.record('', 'started', 'Checks, automatic runs and settings changes are saved from now on.', quiet=True)
     if argv == ['setup-link']:
+        cfg.record('', 'link', 'Made on the server. It works once, for an hour.')
         print(login.new_link(cfg))
         return 0
     if argv:

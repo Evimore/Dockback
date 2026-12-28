@@ -303,7 +303,7 @@ class Web(Base):
         self.assertIn('>2 upgrades<span class="hide">: cloud\ncloud-db</span></a>', home)
         self.assertIn('>1 update<span class="hide">: home</span></a>', home)
         self.assertNotIn('Upgrades</h2>', home + app)
-        cards = home[home.index('<ul class="apps">'):home.index('Recent activity')]
+        cards = home[home.index('<ul class="apps">'):home.index('id="none"')]
         self.assertNotIn('16.4', cards, 'other services are only on the page of their app')
         self.assertIn('<strong>cloud-db</strong>', app)
         self.assertIn(': PostgreSQL 16 → 18\nNothing to do now. Version 16 gets', app)
@@ -323,7 +323,7 @@ class Web(Base):
         self.set_up_and_log_in()
 
         def shown(which):
-            page = self.ask('GET', '/?show=' + which).text.split('Recent activity')[0]
+            page = self.ask('GET', '/?show=' + which).text.split('id="tray"')[0]
             return re.findall('<li data-in="[^"]*"><div.*?<strong><a href="/app/([^"]+)"', page)  # the others have "hidden"
 
         self.assertEqual(shown('updates'), ['documents', 'home'])
@@ -483,7 +483,7 @@ class Web(Base):
         o = web.core.Config(self.conf).stack('home').opts
         self.assertEqual((o['title'], o['link'], o['timeout'], o['exclude']), ('My <b>Home', 'https://h.example.com', 180, ['config/cache', 'logs']))
         page = self.ask('GET', '/app/home?saved').text
-        self.assertIn('data-fade>Saved', page)
+        self.assertRegex(page, 'class="note toast go" data-key="saved [^"]+" role="status"><strong>Saved')
         self.assertIn('My &lt;b&gt;Home', page)
         for wrong in ({'link': 'javascript:alert(1)'}, {'icon': 'data:x'}, {'exclude': '../x'}, {'picture': 'eHg='}, {'name': 'nope'}):
             self.assertIn(self.save('save-app', **good | wrong).status, (400, 404), wrong)
@@ -545,8 +545,8 @@ class Web(Base):
         self.set_up_and_log_in()
         page = self.ask('GET', '/activity').text
         self.assertIn('<a href="/app/photos">Photos</a>', page)
-        self.assertIn('aria-current="page">Activity', page)
         page = self.ask('GET', '/activity?show=problems').text
+        page = page[page.index('<main'):page.index('</main>')]
         self.assertIn('/app/music', page)
         self.assertNotIn('/app/photos', page)
 
@@ -556,12 +556,78 @@ class Web(Base):
         job.proc = type('Done', (), {'returncode': 0, 'poll': lambda self: 0})()
         job.args, job.started, job.ended = ['update', 'home'], int(time.time()), time.time()
         self.cfg.record('home', 'updated', 'home 1 → 2')
-        self.assertIn('data-fade><strong>Home updated', self.ask('GET', '/').text)
-        self.assertEqual(self.save('dismiss').status, 303)
-        self.assertNotIn('Home updated', self.ask('GET', '/').text)
-        job.proc = type('Done', (), {'returncode': 0, 'poll': lambda self: 0})()
+        self.assertRegex(self.ask('GET', '/').text, 'class="note toast go" data-key="done [0-9]+" role="status"><strong>Home updated')
         job.ended = time.time() - 31
         self.assertNotIn('Home updated', self.ask('GET', '/').text)
+
+    def test_the_bell_counts_until_things_are_marked_as_read(self):
+        self.set_up_and_log_in()  # which is in the log too
+        self.assertIn('aria-label="Notifications, 4 unread"', self.ask('GET', '/').text)
+        self.assertIn('data-new="3"', self.ask('GET', '/activity').text, 'looking does not mark anything')
+        self.assertEqual(self.ask('POST', '/do/read', {'n': 3, 'csrf': self.csrf}, Accept='text/plain').text, '3')
+        page = self.ask('GET', '/activity').text
+        self.assertNotIn('data-new="3"', page)
+        upto = re.search('name="upto" value="([0-9]+)"', page)[1]
+        self.cfg.record('home', 'updated', '1 → 2')
+        self.cfg.record('', 'checked', 'nothing', quiet=True)
+        self.assertEqual(self.do('read', upto=upto).status, 303)
+        self.assertEqual(len(self.cfg.unread()), 1, 'what came in after the page was loaded stays unread')
+        self.do('read', n='junk')
+        self.assertEqual(self.ask('POST', '/do/read', {'upto': 99}).status, 403, 'needs the token of the form')
+        self.assertEqual(len(self.cfg.unread()), 1)
+        self.assertEqual(self.ask('GET', '/activity?show=checks&before=x').status, 200)
+
+    def test_changes_of_settings_are_logged_without_secrets(self):
+        self.set_up_and_log_in()
+        hook = 'https://discord.com/api/webhooks/123456/very-secret'
+        self.save('save-notify', alerts=hook, mention='123456789012345678')
+        self.save('save-app', name='home', title='House', link='', icon='', timeout='5', exclude='')
+        self.save('save-password', now=demo.PASSWORD, new='long enough now')
+        found = [(h['stack'], h['result'], h['text']) for h in self.cfg.history(limit=3)]
+        self.assertEqual(found, [('', 'password', 'Changed on the page. Other devices were logged out.'),
+                                 ('home', 'settings', 'Name: Home → House. Address: https://home.example.com → none'),
+                                 ('', 'settings', 'Webhook for problems replaced. Discord user ID changed')])
+        self.save('save-app', name='home', title='House', link='', icon='', timeout='5', exclude='')
+        self.assertEqual(self.cfg.history(limit=1)[0]['result'], 'password', 'saving without a change is no news')
+        for secret in 'very-secret', '123456789012345678', demo.PASSWORD:
+            self.assertNotIn(secret, self.cfg.history_file.read_text())
+
+    def test_the_export_holds_everything_and_no_secrets(self):
+        self.set_up_and_log_in()
+        with open(self.cfg.history_file, 'a') as f:  # as an older version would have saved it
+            f.write(json.dumps({'time': 1, 'stack': 'home', 'result': 'error', 'text': 'DB_PASSWORD=hunter2 failed'}) + '\n')
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+        self.addCleanup(c.close)
+        c.request('GET', '/export', headers={'Cookie': self.cookie})
+        a = c.getresponse()
+        self.assertRegex(a.headers['Content-Disposition'], r'^attachment; filename="dockback-log-[0-9-]+\.zip"$')
+        with web.zipfile.ZipFile(web.io.BytesIO(a.read())) as z:
+            files = {n: z.read(n).decode() for n in z.namelist()}
+        self.assertEqual(sorted(files), ['README.txt', 'activity.jsonl', 'activity.txt', 'service.txt'])
+        self.assertEqual(len(files['activity.jsonl'].splitlines()), len(self.cfg.history(limit=None)))
+        self.assertIn('Automatic check. 3 updates, 2 upgrades\n    Checked 11 apps', files['activity.txt'])
+        self.assertIn('DB_PASSWORD=*** failed', files['activity.txt'])
+        self.assertNotIn('hunter2', ''.join(files.values()))
+        self.cookie = ''
+        self.assertIn('Log in', self.ask('GET', '/export').text)
+
+    def test_guessing_is_logged_but_does_not_fill_the_bell(self):
+        self.set_up_and_log_in()
+        before = len(self.cfg.unread())
+        for _ in range(2):
+            for _ in range(6):
+                self.ask('POST', '/login', {'password': 'guess'})
+            self.login.wrong.clear()
+        self.assertEqual(sum(h['result'] == 'blocked' for h in self.cfg.history()), 2)
+        self.assertEqual(len(self.cfg.unread()), before + 1)
+
+    def test_an_app_that_could_not_be_rolled_back_stays_on_the_page(self):
+        self.set_up_and_log_in()
+        self.cfg.journal.write_text('{"stack": "photos"}')
+        home, app = self.ask('GET', '/').text, self.ask('GET', '/app/photos').text
+        self.assertIn('>Needs attention<span', home[:home.index('id="tray"')])
+        self.assertIn('/do/recover', app[:app.index('id="tray"')])
+        self.assertIn('/do/recover', home[home.index('id="tray"'):])
 
     def test_changing_the_password_ends_other_sessions(self):
         self.set_up_and_log_in()
@@ -678,7 +744,7 @@ class SeveralFolders(Base):
         (self.tmp / 'more' / 'home').mkdir(parents=True)
         (self.tmp / 'more' / 'home' / 'compose.yml').write_text('services: {}')
         self.conf.write_text(self.conf.read_text().replace(f'stacks_dir = "{self.tmp}/stacks"', f'stacks_dir = ["{self.tmp}/stacks", "{self.tmp}/more"]'))
-        self.assertNotIn('/app/home"', self.ask('GET', '/').text.split('Recent activity')[0])
+        self.assertNotIn('/app/home"', self.ask('GET', '/').text.split('id="tray"')[0])
         self.assertIn(f'<strong>home</strong><p class="small soft">It is in several folders: {self.tmp}/stacks/home, {self.tmp}/more/home.', self.ask('GET', '/settings').text)
         with self.assertRaisesRegex(web.core.Problem, 'several folders'):
             web.core.Config(self.conf).stack('home')
