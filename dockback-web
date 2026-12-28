@@ -77,7 +77,7 @@ main{max-width:66rem;margin:auto;padding:1.5rem 1rem 4rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1.1rem;box-shadow:var(--shade)}
 .hero{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;align-items:center;padding:1.2rem 1.4rem;border:0;border-radius:1.5rem;color:#fff;
 background:radial-gradient(120% 160% at 0 0,#1a6c86 0,#0d3b4c 60%,#0a2f3d 100%);--soft:#b5d0d8;--sea:#fff}
-.hero a:not(.pill){color:inherit}.hero .act{display:grid;gap:.6rem;justify-items:end;margin-left:auto;text-align:right}.hero button{background:#ffffff1a;color:#fff;border-color:#ffffff40;padding:.5rem .95rem}
+.hero a:not(.pill){color:inherit}.hero .act{display:grid;gap:.6rem;justify-items:center;text-align:center}.hero .act .row{justify-content:center}.hero button{background:#ffffff1a;color:#fff;border-color:#ffffff40;padding:.5rem .95rem}
 .hero button:hover{background:#ffffff2e;border-color:#ffffff80}.hero .main{background:var(--rust);border-color:var(--rust);color:#241003}.hero .main:hover{background:#f48746;border-color:#f48746;filter:none}
 .filters{display:flex;flex-wrap:wrap;gap:.6rem;flex:1 1 20rem}.filters .pill{font-size:1.05rem;padding:.5rem 1.05rem;border-radius:2rem;text-decoration:none;font-variant-numeric:tabular-nums;transition:opacity .15s}
 .filters .pill:not(.warn,.up,.go,.bad){color:var(--quiet)}.filters .pill:hover{filter:brightness(1.12)}.filters:has([aria-pressed=true]) .pill{opacity:.5}
@@ -130,7 +130,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.82rem/1.5 ui-monospace,Men
 @keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}.app,.filters .pill{transition:none}}
 .gate{max-width:25rem;margin:8vh auto 0}.gate .card{padding:1.6rem}.gate svg{width:56px;height:56px;margin-bottom:1rem}.gate button{width:100%;justify-content:center;margin-top:1.1rem}
 .ask{max-width:38rem;margin:auto;padding:1.5rem}.ask p{margin-top:.6rem}.ask ul{padding-left:1.2rem}.ask li{margin:.4rem 0}
-[hidden]{display:none!important}@media(max-width:46rem){.hero{padding:1.1rem;gap:1rem 1.2rem}.hero .act{flex:1 0 100%;justify-items:start;text-align:left}}
+[hidden]{display:none!important}@media(max-width:46rem){.hero{padding:1.1rem;gap:1rem 1.2rem}}
 @media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.event.dated{flex-wrap:wrap!important}.event.dated time{flex:1 0 100%}.event.dated:has(.pic) time{padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}}
 '''
 
