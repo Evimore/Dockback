@@ -501,6 +501,10 @@ class Web(unittest.TestCase):
             st.sync(source, target)
             self.assertEqual(((target / 'data').read_text(), (target / 'cache' / 'x').exists()), ('source', False))
 
+    def test_the_color_of_a_letter_stays_when_an_app_is_renamed(self):
+        colors = {re.search('class="([^"]+)"', web.Page.picture({'name': 'home', 'title': t, 'icon': ''}))[1] for t in ('Home', 'home', 'Other')}
+        self.assertEqual(len(colors), 1)
+
     def test_custom_icons(self):
         self.set_up_and_log_in()
         png = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + bytes([0, 0, 0, 128] * 2) + b'rest' * 5000

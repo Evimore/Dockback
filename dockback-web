@@ -95,7 +95,7 @@ button.pill::before{content:"";position:absolute;inset:-.45rem -.3rem}.app butto
 .service strong{overflow-wrap:anywhere}.service .button{min-height:36px;padding:.35rem .85rem;font-size:.9rem}.service .badges{justify-content:flex-end}
 .file{display:flex;gap:.8rem;align-items:center}.file .pic{width:44px;height:44px}.file input{padding:.4rem}.file input::file-selector-button{font:inherit;font-weight:600;border:0;border-radius:.45rem;background:var(--tint);color:var(--ink);padding:.35rem .8rem;margin-right:.8rem;cursor:pointer}
 .pic.c1{background:#e8e2fa;color:#5a3fb0}.pic.c2{background:#fde6d3;color:#9a4a08}.pic.c3{background:#dcf2e4;color:#1b7045}.pic.c4{background:#fbe0e8;color:#a52a55}.pic.c5{background:#dde8fb;color:#2a55a8}
-@media(prefers-color-scheme:dark){.pic.c1{background:#2d2450;color:#bba8ff}.pic.c2{background:#402710;color:#ffbd80}.pic.c3{background:#12382a;color:#7fdca8}.pic.c4{background:#45192a;color:#ffa8c4}.pic.c5{background:#1a2e54;color:#9dc0ff}.pic:has(img){background:#dce8ea}}
+@media(prefers-color-scheme:dark){.pic.c1{background:#2d2450;color:#bba8ff}.pic.c2{background:#402710;color:#ffbd80}.pic.c3{background:#12382a;color:#7fdca8}.pic.c4{background:#45192a;color:#ffa8c4}.pic.c5{background:#1a2e54;color:#9dc0ff}}
 .event{flex-wrap:nowrap!important;align-items:flex-start!important;justify-content:flex-start!important}.event .pic{width:36px;height:36px;font-size:1rem;flex:none!important}.event .pic img{width:26px;height:26px}
 .line{display:flex;flex-wrap:wrap;gap:.25rem .6rem;align-items:center}.event .line a{color:inherit;font-weight:700;text-decoration:none}.event .line a:hover{text-decoration:underline}
 .event time{white-space:nowrap;flex:none}.day{font-size:.95rem;color:var(--soft);margin:1.6rem 0 .6rem}
@@ -111,7 +111,7 @@ button:hover,.button:hover{border-color:var(--sea)}.main{background:var(--sea);b
 .main:hover{filter:brightness(1.12)}.danger{background:var(--bad);border-color:var(--bad);color:var(--card)}
 button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--rust);outline-offset:2px}
 .apps{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr));padding:0;margin:0;list-style:none}
-.app{display:flex;color:inherit;text-decoration:none;padding:.85rem 1rem;height:100%}.app{transition:transform .15s,border-color .15s}.app:hover{border-color:var(--sea);transform:translateY(-2px)}
+.app{display:flex;color:inherit;text-decoration:none;padding:.85rem 1rem;height:100%}.app{transition:border-color .15s}.app:hover{border-color:var(--sea)}
 .app strong,.app .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pic{width:42px;height:42px;flex:none;border-radius:.7rem;background:var(--tint);color:var(--sea);display:grid;place-items:center;font-weight:700;font-size:1.1rem;overflow:hidden}
 .pic img{width:30px;height:30px;object-fit:contain}
@@ -165,9 +165,10 @@ const show = (el, pin) => {
   tip.textContent = (el.querySelector('.hide') ?? el).textContent.replace(/^: /, '');
   tip.hidden = false;
   tip.style.left = tip.style.top = '0';
+  const box = (el.closest('.app .badges') ?? el).getBoundingClientRect();  // not over the other badge of a card
   const a = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), room = document.documentElement.clientWidth - t.width - 8;
   tip.style.left = Math.max(8, Math.min(a.left + a.width / 2 - t.width / 2, room)) + 'px';
-  tip.style.top = (a.top - t.height - 8 > 8 ? a.top - t.height - 8 : a.bottom + 8) + 'px';
+  tip.style.top = (box.top - t.height - 8 > 8 ? box.top - t.height - 8 : box.bottom + 8) + 'px';
 };
 const tips = () => {
   document.body.append(tip);
@@ -707,7 +708,7 @@ class Page:
     def picture(app):
         letter = e(app['title'][:1].upper())
         img = f'<img src="{e(app["icon"])}" alt="" data-letter="{letter}" loading="lazy">' if app['icon'] else letter
-        color = '' if app['icon'] else f' c{sum(app["title"].encode()) % 6}'  # letters get a color, so that apps look different
+        color = '' if app['icon'] else f' c{sum(app["name"].encode()) % 6}'  # letters get a color that stays when the app is renamed
         return f'<div class="pic{color}" aria-hidden="true">{img}</div>'
 
     @staticmethod
@@ -747,7 +748,7 @@ class Page:
                 title = self.title(app)
                 here = app in names and self.cfg.stack(app).opts['enabled']
                 who = f'<a href="/app/{q(app)}">{e(title)}</a>' if here else f'<strong>{e(title)}</strong>'
-                picture = self.picture({'title': title, 'icon': self.cfg.stack(app).opts['icon'] if here else ''})
+                picture = self.picture({'name': app, 'title': title, 'icon': self.cfg.stack(app).opts['icon'] if here else ''})
             at = self.when(h['time'])
             out += (f'<li class="event{"" if clock else " dated"}">{picture}<div><div class="line">{who}<span class="pill {kind}">{e(word)}</span></div>'
                     f'<p class="small">{e(self.what(h))}</p></div><time class="small soft">{at.split(", ")[-1] if clock else at}</time></li>')
@@ -904,7 +905,7 @@ class Page:
             + self.entry('title', 'Name', o['title'], placeholder=st.name, maxlength=80)
             + self.entry('timeout', 'Minutes to become healthy', f'{o["timeout"] / 60:g}', kind='number', min=1, max=120, step='any', required='')
             + self.entry('link', 'Address', o['link'], kind='url', placeholder='https://', maxlength=300)
-            + '</div><label for="file">Icon</label><div class="file">' + self.picture({'title': st.title, 'icon': o['icon']})
+            + '</div><label for="file">Icon</label><div class="file">' + self.picture({'name': st.name, 'title': st.title, 'icon': o['icon']})
             + '<input id="file" type="file" accept="image/*" aria-describedby="file-h"></div><input type="hidden" name="picture" id="picture">'
             '<p class="hint" id="file-h">Choose a picture, or paste the address of one below.</p>'
             + self.entry('icon', 'Icon address', '' if o['icon'].startswith('/icon/') else o['icon'], kind='url', placeholder='https://', maxlength=300,
