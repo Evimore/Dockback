@@ -600,7 +600,7 @@ def software(image):
 
 def advice(label, have):
     """How urgent a newer version is that Dockback doesn't install. PostgreSQL supports each version for five years, until November."""
-    if label != 'PostgreSQL' or have < 10:
+    if label != 'PostgreSQL' or not isinstance(have, int) or have < 10:
         return 'Your version keeps working. Upgrade before it stops getting security fixes.'
     year, today = have + 2012, datetime.date.today()
     if (today.year, today.month) > (year, 11):
@@ -621,7 +621,7 @@ def about_upgrade(m, label):
         return f'{m["have"]} → {m["have"] + 1}\nInstalled when you approve it.{latest}'
     why = " Dockback does not install this: a new database version can't read the old files, so the data has to be moved by hand." \
         if label in DATABASES else ' Dockback does not install this.'
-    return f'{label} {m["have"]} → {m["newest"]}\n'.lstrip() + advice(label, m['have']) + why
+    return f'{label} {m["have"]} → {m["newest"]}\n'.lstrip() + (m.get('note') or advice(label, m['have'])) + why
 
 
 def not_managed(cfg):

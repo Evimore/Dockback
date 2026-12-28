@@ -129,7 +129,8 @@ the current state first and prints the command that reverses the rollback.
 
 Dockback follows the tag in your compose file. `image: postgres:16` gets every new 16 and never 17. For
 apps where a major upgrade needs your attention, use a tag like that, and add a `watch` line so that you hear
-when one is out. An app with an exact version, such as `app:1.2.3`, stays where it is.
+when one is out. The same goes for an app that only works with certain versions of its helpers: keep it on
+`app:3.6`, which still gets every 3.6 fix, until you change them together. An app with an exact version, such as `app:1.2.3`, stays where it is.
 
 ## Good to know
 

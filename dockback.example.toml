@@ -53,3 +53,8 @@ enabled = true        # false: never touch it
 #   { service = "cloud", image = "cloud:latest", env = "CLOUD_VERSION", upgrade = true },
 #   { service = "db", image = "postgres:alpine", env = "PG_MAJOR" },
 # ]
+
+# [stacks.documents]
+# An app that needs its helpers changed along with it: keep it on "documents:3.6" in the compose file. Without "env",
+# this compares the first two numbers of the version its image has, and "note" is what the page says about it.
+# watch = [{ service = "documents", image = "documents:latest", note = "Needs a newer converter at the same time." }]

@@ -134,6 +134,17 @@ class Web(Base):
         web.core.newer_majors(self.cfg, [])
         self.assertEqual(json.loads(self.cfg.new_file.read_text())['majors'], {})
 
+    def test_a_watched_app_without_a_variable_is_compared_by_the_version_of_its_image(self):
+        w = {'service': 'app', 'image': 'example/app:latest'}
+        image = lambda v: {'Env': [], 'Labels': {'org.opencontainers.image.version': v}}  # noqa: E731
+        self.assertEqual([web.core.watched(image(v), w) for v in ('3.6.3', 'v3.10.0')], ['3.6', '3.10'])
+        self.assertTrue(web.core.is_newer('3.10', '3.9'))
+        self.assertFalse(web.core.is_newer('3.6', '3.6'))
+        with self.assertRaises(web.core.Problem):
+            web.core.watched(image('main'), w)
+        text = web.about_upgrade({'have': '3.6', 'newest': '3.7', 'upgrade': False, 'note': 'Needs a newer converter.'}, '')
+        self.assertEqual(text, '3.6 → 3.7\nNeeds a newer converter. Dockback does not install this.')
+
     def test_mistakes_in_the_settings_are_only_shown_after_logging_in(self):
         self.set_up_and_log_in()
         self.conf.write_text(self.conf.read_text() + '[stacks.secret-app]\nnonsense = 1\n')

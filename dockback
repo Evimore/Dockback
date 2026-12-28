@@ -277,8 +277,8 @@ class Config:
 
     def record(self, stack, result, text, details='', quiet=False, auto=False):
         """Add an entry to the log. Without an app it is about Dockback itself. 'quiet' ones are not counted as unread."""
-        h = {'time': int(time.time()), 'stack': stack, 'result': result, 'text': mask(text)[:1000]}
-        h |= {k: v for k, v in (('details', mask(details)[-20000:]), ('quiet', quiet), ('auto', auto)) if v}
+        h = {'time': int(time.time()), 'stack': stack, 'result': result, 'text': mask(text[:5000])[:1000]}
+        h |= {k: v for k, v in (('details', mask(details[-60000:])[-20000:]), ('quiet', quiet), ('auto', auto)) if v}
         with self.history_lock():
             self.shorten_history()
             with open(self.history_file, 'a+b') as f:
@@ -600,9 +600,9 @@ class Stack:
 
     def next_major(self, service):
         """The image a service moves to when its major version goes up by one: nextcloud:35 to nextcloud:36."""
-        w = next((w for w in self.opts['watch'] if w['service'] == service and w.get('upgrade')), None)
+        w = next((w for w in self.opts['watch'] if w['service'] == service and w.get('upgrade') and w.get('env')), None)
         if not w:
-            raise Problem(f'{service} has no "upgrade" in the settings')
+            raise Problem(f'{service} has no "upgrade" with an "env" in the settings')
         ref, c = self.services().get(service, ''), self.running().get(service)
         if not c:
             raise Problem(f'{service} is not running')
@@ -895,14 +895,28 @@ def major(config, env):
     return int(re.match(r'\d+', dict(e.split('=', 1) for e in config['Env'])[env])[0])
 
 
+def watched(config, w):
+    """The version a 'watch' line compares: the major version in the variable it names, else 3.6 of the image's own 3.6.2."""
+    if w.get('env'):
+        return major(config, w['env'])
+    m = re.match(r'v?(\d+\.\d+)', (config.get('Labels') or {}).get('org.opencontainers.image.version') or '')
+    if not m:
+        raise Problem(f'the image of {w["service"]} does not say its version: name the variable that does with "env"')
+    return m[1]
+
+
+def is_newer(b, a):
+    return [int(x) for x in str(b).split('.')] > [int(x) for x in str(a).split('.')]
+
+
 def bigger(st, w, known):
-    """The major version in use and the newest one, for one 'watch' line. Remembers in 'known' what it downloaded."""
-    have = major(json.loads(run('docker', 'image', 'inspect', st.running()[w['service']]['Image']))[0]['Config'], w['env'])
-    key = f"{w['image']} {w['env']}"
+    """The version in use and the newest one, for one 'watch' line. Remembers in 'known' what it downloaded."""
+    have = watched(json.loads(run('docker', 'image', 'inspect', st.running()[w['service']]['Image']))[0]['Config'], w)
+    key = f"{w['image']} {w.get('env', '')}"
     digest = newest_digest(w['image'])
     if known.get(key, [None])[0] != digest:
         info = json.loads(run('docker', 'buildx', 'imagetools', 'inspect', w['image'], '--format', '{{json .Image}}', timeout=60))
-        known[key] = [digest, major(for_this_machine(info)['config'], w['env'])]
+        known[key] = [digest, watched(for_this_machine(info)['config'], w)]
     return have, known[key][1]
 
 
@@ -935,10 +949,11 @@ def newer_majors(cfg, stacks):
             try:
                 a, b = bigger(st, w, known)
                 ok.append(key)
-                if b > a:
-                    found[key] = {'have': a, 'newest': b, 'upgrade': bool(w.get('upgrade'))}
+                if is_newer(b, a):
+                    ours = bool(w.get('upgrade') and w.get('env'))
+                    found[key] = {'have': a, 'newest': b, 'upgrade': ours} | ({'note': w['note']} if w.get('note') else {})
                     if told.get(key) != b:
-                        out.append((st.title, st.name_of(w['service']), a, b, bool(w.get('upgrade'))))
+                        out.append((st.title, st.name_of(w['service']), a, b, ours))
                         told[key] = b
             except Exception as e:
                 log(f'{key}: could not check for a major upgrade: {e}')
