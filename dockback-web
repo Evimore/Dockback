@@ -53,6 +53,7 @@ def q(name):
     return urllib.parse.quote(name, safe='')
 
 
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAMAAABrrFhUAAAAYFBMVEXp8/Lf6+rG1digtrqKpKv/ij38iD32hj3uhD3mgT7efz7NeT++dECub0GbaUKEYURuWkVZeoVPcn5HbHheVUZSUUcxU10/S0g0SEkoRUweSFYcQEoTPUsOO0sNO0wNO0uwcyVjAAAFGElEQVR42u3c23KbMBAGYBwsTgIh28iAwc77v2U7nTaT1PgkVifr31t1MsNXLK2WlZJL5JEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICFUG1dlnWrIgUYOfsbfIwRQObsK3IZH4BkP0LGBjDmPwHyMS6AM2f/Bf+MCqBnV9FHBdBeA8ioAJprgCYqgOIaoIwKgC3EK2uIaoVoal6VOcuLquJ100o1zBEATEoKnrMbUTVtP78xQN9W7HFw0U3vCKBEyZ4OLtRbAcxdU7AXo2yHdwEYxctP//c9kNMbAAxNxrQjF2PgAKpm6yITQ8AAijOCEFOgAEPNaCJv5wABJpExsijlOTQAWTDS4ENQAGPNqCNrz8EAfMqcGQhDLwE9wMCZmTDzEpADdDkzFnzyHuAsmMkoB88BppqZjVx5DTBWzHhIjwGGklmI1luA/vnkp6xFK1U/TJdpHHolW1EXjgToANSTzy5kvziZD7J58g0SXgI89fxVe/8L0ijFM9NI4yMAWZVrELnNd8AaQN09ncdNbWlPwA5A8WJh59xxWzOhDYBMp6ijSjv5gAUAzW3c3N4tqWR9IACF1O6duF9WKMYQALJ1Jc3u3u+Az/4D8LXv6d3SovAeQBBUMNSdrKDzHIBmqepv/wwomtPMAWRUW/c7m2yC5jRjAAVd39idMov0FqCi/Kw5N+Z+BIYACuLPujdLjbWfADl58bIxtRIYAcjoO1zmW7ujcvYQwETb6FSZWWwtFkT+lQM1z5gMN6qGxRQWgP4Zk95IRuwEQPOMSXfjj03hAWhOE42BWcAVgFYGMy1PA8UcIIBeGi/pVx1nAHpnTJazgeozRACt/7ZhuT6iQgTQ+7zTUq+E7gD0zpjMi+WRfLYLULoDuPENtrMLQNIHoruR5bS74oTuh2ip0WFxKcwmqwAdBYDuWzvnpKmAFsBM0AtUac9bgrRlQO/w9LC6EzrTrxkt7goLuwC3clI7zV6cLLG8rLhAYVU7eLGqZiQp51SCKzQ0VsB1NePFabCxDfCnrUtjMqwaubpkXNPlVWFeo7OYh0wRAfSEO8IgAeaMbhYM8yYpTjcLhgmwlAxWMQF0sQOMS1XWmAAuVewALVldMFCA4Xp7OUYFcP0bcLAXcJsM5kSfBoK9UlNlNB9Iw71TtKOprwR8qWr/lRBnKzqlgr5VVgleMFavum0G1+oCAAAAAAAAAAAAAADgtTjt0o9N4klsPtLdySrAaevNw38hbE/2APbePf4fgr0tgG3iaWztAOwSb2NnA+Dg7/Mnm4MFgNRjgCQ1D3BKvI6TcYCd3wA74wCp3wCpcYCN3wAbAJgGSDwPADgFSPen0z51N+4Y4F8edti4GXcOcHiQLZsedw2wfZAsmB53DvBtI7J3Me4c4PRgw2B63DnAo39lehwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACYB4i+QcJ0C8z+wbhzgG99yqmLcY/a5PZuxp0DRN8oGX2rrBcBANMA0R+Y+PAb4MM4QPSHpqI/Nnf0G+BoHCD6o7OXo8frwOZoASD64/O4QAFXaPyeBzycCdPjxR7A7y3p1q9rdLYHzQfBRUoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC8X/wCnF+Sw/ZP5BgAAAAASUVORK5CYII=')  # docs/icon.svg, for Discord and home screens
 ICON = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#0d3b4c"/>
 <path d="M48 29a16.5 16.5 0 0 0-31-5" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-linecap="round"/>
 <path d="M15.5 12.5v12.5H28" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -112,10 +113,10 @@ background:radial-gradient(70% 150% at 100% 0,#4a3f94b3,transparent 70%),radial-
 .tabs{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:1rem}.tabs a{padding:.45rem .9rem;border-radius:2rem;text-decoration:none;color:var(--soft);font-weight:600;font-size:.9rem;min-height:36px}
 .tabs a:hover{background:var(--tint);color:var(--ink)}.tabs a[aria-current]{background:linear-gradient(135deg,var(--sea2),var(--sea));color:var(--sea-ink)}
 .bell{position:relative;display:grid;place-items:center;min-width:44px;min-height:44px;padding:0!important}.bell svg{width:24px;height:24px}
-.bell .count{position:absolute;top:.2rem;left:55%;min-width:1.2rem;padding:0 .3rem;border-radius:1rem;background:linear-gradient(135deg,var(--rust2),var(--rust));box-shadow:0 0 0 2px var(--bg);color:#241003;font-size:.72rem;font-weight:700;line-height:1.2rem;text-align:center}
-.bell.busy::after{content:"";position:absolute;inset:.3rem;border-radius:50%;border:2px solid transparent;border-top-color:var(--rust);animation:s 1s linear infinite}
+.bell .count{position:absolute;z-index:1;top:.2rem;left:55%;min-width:1.2rem;padding:0 .3rem;border-radius:1rem;background:linear-gradient(135deg,var(--rust2),var(--rust));box-shadow:0 0 0 2px var(--bg);color:#241003;font-size:.72rem;font-weight:700;line-height:1.2rem;text-align:center}
+.bell.busy::after{content:"";position:absolute;inset:.3rem;border-radius:50%;border:2px solid transparent;border-top-color:var(--sea);animation:s 1s linear infinite}
 #tray{position:fixed;inset:4rem max(.5rem,calc(50vw - 32rem)) auto auto;width:min(27rem,calc(100vw - 1rem));max-height:calc(100dvh - 5rem);margin:0;padding:0;border:1.5px solid var(--tray-line);border-radius:1.25rem;background:var(--tray);color:var(--ink);box-shadow:0 24px 70px -10px #000a,0 0 0 5px color-mix(in srgb,var(--tray-line) 16%,transparent);overflow:hidden;--line:color-mix(in srgb,var(--tray-line) 38%,transparent);--card:var(--tray)}
-#tray::backdrop{background:#04090f73}
+#tray:focus{outline:0}#tray::backdrop{background:#04090f73}body:has(>#tray:popover-open)>:not(#tray){pointer-events:none}
 #tray:popover-open{display:flex;flex-direction:column;animation:drop .22s var(--ease)}#tray:popover-open::backdrop{animation:show .22s}#tray.still,#tray.still::backdrop{animation:none!important}#tray h2{margin:0;flex:1}#tray>.row{padding:.7rem 1rem;background:var(--tray-head);border-bottom:1px solid var(--line);min-height:62px;flex:none}
 #tray .list{padding:.9rem 1rem;overflow:auto;overscroll-behavior:contain}#tray .all{border:0;border-top:1px solid var(--line);border-radius:0;background:var(--tray-head);color:var(--sea);justify-content:center;flex:none}
 button.quiet,.button.quiet{min-height:36px;padding:.35rem .8rem;font-size:.875rem}.mark button{min-height:36px;min-width:36px;padding:0;justify-content:center;border-radius:50%;color:var(--soft)}.mark svg{width:18px;height:18px}
@@ -141,8 +142,10 @@ code{font:.9em/1.6 ui-monospace,Menlo,Consolas,monospace;background:var(--tint);
 .pill.go{background:var(--go-bg);color:var(--go)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.bad{background:var(--bad-bg);color:var(--bad)}
 .note{position:relative;border-radius:1rem;padding:1rem 1.1rem;margin-bottom:1rem;background:var(--tint)}.note.go{background:var(--go-bg)}.note.warn{background:var(--warn-bg)}.note.bad{background:var(--bad-bg)}
 .toasts{position:fixed;z-index:15;inset:auto 0 max(1.2rem,env(safe-area-inset-bottom));display:grid;gap:.6rem;justify-items:center;padding:0 1rem;pointer-events:none}
-.toast{margin:0;max-width:min(34rem,100%);overflow-wrap:anywhere;padding:.8rem 1.1rem;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);border-radius:1.1rem;box-shadow:0 14px 40px -8px #0008;pointer-events:auto;animation:rise .35s var(--ease),leave 1.5s 5s forwards}
-.toast.bad{animation-delay:0s,9s}.toast:hover,.toast:focus-within{animation-play-state:paused}@keyframes leave{to{opacity:0;visibility:hidden}}
+.toast{--edge:var(--tray-line);--on:var(--ink);display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:.85rem;margin:0;width:min(27rem,100%);overflow-wrap:anywhere;padding:.8rem .7rem .8rem 1rem;background:var(--tray)!important;color:var(--ink);border:1.5px solid var(--edge);border-radius:1.25rem;box-shadow:0 24px 70px -10px #000a,0 0 0 5px color-mix(in srgb,var(--edge) 16%,transparent);pointer-events:auto;animation:rise .35s var(--ease),leave 3s 12s forwards}
+.toast.bad{--edge:var(--bad);--on:var(--bad);animation-delay:0s,25s}.toast.go{--edge:var(--go);--on:var(--go)}.toast.turn{animation-name:show,leave}.toast:not(.stay)::before{content:"i";grid-row:1/span 2;width:1.9rem;height:1.9rem;border-radius:50%;display:grid;place-items:center;font-weight:700;color:var(--on);background:color-mix(in srgb,var(--on) 18%,transparent)}.toast.go::before{content:"✓"}.toast.bad::before{content:"!"}
+.toast strong,.toast p{grid-column:2;margin:0}.toast p:empty{display:none}.toast strong:not(:has(+p:not(:empty))){grid-row:1/span 2}.toast .spin{grid-row:1/span 2;width:1.5rem;height:1.5rem;margin:.2rem}.toast button{grid-area:1/3/span 2;width:44px;height:44px;margin:-.3rem 0;padding:0;border:0;border-radius:50%;background:none;color:var(--soft);display:grid;place-items:center;cursor:pointer}.toast button:hover{background:var(--tint);color:var(--ink)}.toast button svg{width:18px;height:18px}
+.toast.stay{animation-name:rise}.toast.gone{animation:leave .4s forwards!important}.toast:is(:hover,:focus-within):not(.gone){animation-name:rise}.toast.turn:is(:hover,:focus-within):not(.gone){animation-name:show}@keyframes leave{to{opacity:0;visibility:hidden}}
 .loading body::before{content:"";position:fixed;z-index:30;inset:0 0 auto;height:3px;background:linear-gradient(90deg,var(--sea2),var(--rust));transform-origin:0;animation:load 3s .15s ease-out both}@keyframes load{from{transform:scaleX(0)}to{transform:scaleX(.9)}}
 .list{padding:0;margin:0;list-style:none}.list>li{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:space-between;padding:.85rem 0;border-top:1px solid var(--line)}
 .list>li:first-child{border-top:0;padding-top:0}.list>li:last-child{padding-bottom:0}.list>li>div{min-width:0;flex:1 1 14rem;overflow-wrap:anywhere}
@@ -155,7 +158,7 @@ textarea{min-height:5rem;resize:vertical}.bar input{max-width:13rem;border-radiu
 details{margin-top:.8rem}summary{cursor:pointer;font-weight:600;padding:.4rem 0;list-style:none;display:flex;align-items:center;gap:.45rem;width:max-content}summary::-webkit-details-marker{display:none}summary::before{content:"";width:.42rem;height:.42rem;border:solid currentColor;border-width:0 2px 2px 0;rotate:-45deg;transition:rotate .2s var(--ease)}[open]>summary::before{rotate:45deg}summary:hover{color:var(--ink)}details[open]>pre{animation:show .25s}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.82rem/1.5 ui-monospace,Menlo,Consolas,monospace;margin:.5rem 0 0;max-height:18rem;overflow:auto}
 .spin{width:1.1rem;height:1.1rem;border-radius:50%;border:3px solid var(--line);border-top-color:var(--rust);animation:s 1s linear infinite;flex:none}
-@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}*,::before,::after,::backdrop{transition:none!important}main.enter,.apps.sift>li,#tray:popover-open,#tray:popover-open::backdrop,#tip,details[open]>pre{animation:none!important}.toast{animation:leave 1.5s 5s forwards}.toast.bad{animation-delay:9s}}
+@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}*,::before,::after,::backdrop{transition:none!important}main.enter,.apps.sift>li,#tray:popover-open,#tray:popover-open::backdrop,#tip,details[open]>pre{animation:none!important}.toast,.toast.turn{animation:leave 3s 12s forwards}.toast.bad{animation-delay:25s}.toast.stay,.toast:is(:hover,:focus-within):not(.gone){animation:none}}
 @keyframes show{from{opacity:0}}@keyframes come{from{opacity:0;scale:.97}}@keyframes drop{from{opacity:0;translate:0 -.6rem;scale:.98}}@keyframes rise{from{opacity:0;translate:0 1.2rem}}main.enter{animation:show .22s}.apps.sift>li{animation:show .25s}
 .gate{max-width:25rem;margin:8vh auto 0}.gate .card{padding:1.6rem}.gate svg{width:56px;height:56px;margin-bottom:1rem}.gate button{width:100%;justify-content:center;margin-top:1.1rem}
 .ask{max-width:38rem;margin:auto;padding:1.5rem}.ask p{margin-top:.6rem}.ask ul{padding-left:1.2rem}.ask li{margin:.4rem 0}
@@ -192,23 +195,61 @@ const again = (el, name) => {
 const toasts = document.createElement('div');
 toasts.id = 'toasts'; toasts.className = 'toasts'; toasts.setAttribute('aria-live', 'polite');
 toasts.addEventListener('animationend', ev => { if (ev.animationName === 'leave') ev.target.remove(); });
-const toast = note => {
-  while (toasts.children.length > 2) toasts.firstChild.remove();
+const kept = (name, value) => {
+  try { if (value) sessionStorage.setItem(name, JSON.stringify(value)); else return JSON.parse(sessionStorage.getItem(name)) ?? []; } catch { /* private mode */ }
+  return [];
+};
+const toast = (note, instead) => {
+  const x = document.createElement('button');
+  x.type = 'button'; x.setAttribute('aria-label', 'Dismiss');
+  x.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  x.onclick = () => {
+    if (note.matches('.stay')) kept('closed', [...kept('closed'), note.dataset.key]);  // what runs goes on
+    note.remove();
+  };
+  note.append(x);
+  if (instead) { note.classList.add('turn'); instead.replaceWith(note); return; }
+  while (toasts.children.length > 2) (toasts.querySelector('.toast:not(.stay)') ?? toasts.firstChild).remove();
   toasts.append(note);
 };
-const pop = () => {
-  const fresh = document.querySelector('.toasts:not(#toasts)');
-  if (!fresh) return;
-  let told = [];
-  try { told = JSON.parse(sessionStorage.getItem('told')) ?? []; } catch { /* private mode */ }
-  const notes = [...fresh.children];
+const pop = (page = document) => {
+  const fresh = page.querySelector('.toasts:not(#toasts)');
+  if (!fresh) {
+    if (!document.querySelector('header')) toasts.replaceChildren();
+    return;
+  }
+  const told = kept('told'), notes = [...fresh.children], keys = notes.map(n => n.dataset.key), closed = kept('closed').filter(k => keys.includes(k));
   fresh.remove();
-  notes.filter(n => !told.includes(n.dataset.key)).forEach(toast);
-  try { sessionStorage.setItem('told', JSON.stringify(notes.map(n => n.dataset.key))); } catch { /* the same */ }
-  if (location.search === '?saved') history.replaceState(history.state, '', location.pathname);
+  // What runs has one message until it ends: its text follows, and the result takes its place.
+  const over = [];
+  for (const old of toasts.querySelectorAll('.stay')) {
+    const next = notes.find(n => n.dataset.key === old.dataset.key);
+    if (!next) over.push(old);
+    else {
+      const p = old.querySelector('p'), text = next.querySelector('p').textContent;
+      if (p.textContent !== text) p.textContent = text;
+      next.dataset.shown = '';
+    }
+  }
+  for (const n of notes) {
+    if ('shown' in n.dataset || (n.matches('.stay') ? closed : told).includes(n.dataset.key)) continue;
+    toast(n, over.shift());
+  }
+  over.forEach(old => { old.classList.remove('stay'); old.classList.add('gone'); });
+  kept('told', keys);
+  kept('closed', closed);
+  if (page === document && location.search === '?saved') history.replaceState(history.state, '', location.pathname);
 };
 // The bell: a click outside only closes the tray, whatever is under it.
 const tray = () => { try { return document.querySelector('#tray:popover-open'); } catch { return null; } };
+// While it is open, nothing behind it reacts to the mouse, a finger or the keyboard.
+const hush = on => { for (const x of document.body.children) if (x.id !== 'tray') x.inert = on; };
+document.addEventListener('beforetoggle', ev => { if (ev.target.id === 'tray' && ev.newState === 'closed') hush(false); }, true);
+document.addEventListener('toggle', ev => {
+  if (ev.target.id !== 'tray') return;
+  if (tray()) { close(); hush(true); tray().focus({preventScroll: true}); }
+  else if (document.activeElement === document.body) document.querySelector('.bell')?.focus({preventScroll: true, focusVisible: false});
+}, true);
 let outside = false;
 document.addEventListener('pointerdown', ev => { outside = !!tray() && !ev.target.closest?.('#tray, .bell'); }, true);
 document.addEventListener('click', ev => {
@@ -322,7 +363,8 @@ const say = (text, good) => {
   const note = document.createElement('div');
   note.className = 'note toast ' + (good ? 'go' : 'bad');
   note.setAttribute('role', good ? 'status' : 'alert');
-  note.textContent = text;
+  note.append(document.createElement('strong'));
+  note.firstChild.textContent = text;
   toast(note);
 };
 const put = (page, same, old) => {
@@ -338,11 +380,13 @@ const put = (page, same, old) => {
     if (box && next) next.value = box.value;
     document.querySelectorAll('details[data-k]').forEach(d => { d.open = open.includes(d.dataset.k); });
     if (place !== undefined) { document.querySelector('#tray').classList.add('still'); document.querySelector('#tray').showPopover(); document.querySelector('#tray .list').scrollTop = place; }
+    hush(!!tray());
+    if (on?.id === 'tray') tray()?.focus({preventScroll: true});
     if (typeof search === 'number') { next?.focus({preventScroll: true}); next?.setSelectionRange(search, search); }
     else if (words && on.matches('a, button')) {
       [...document.querySelectorAll('header a, header button, #tray a, #tray button, main a, main button')].find(x => x.textContent === words)?.focus({preventScroll: true, focusVisible: false});
     }
-  }
+  } else hush(false);
   start();
 };
 const visit = async (to, push) => {
@@ -379,7 +423,8 @@ const refresh = async () => {
   const mine = visits;
   try {
     const answer = await fetch(location.href), text = await answer.text();
-    if (mine !== visits || !answer.ok || plain(text) === plain(now) || typing()) return;
+    if (mine !== visits || !answer.ok || plain(text) === plain(now)) return;
+    if (typing()) return pop(read(text));
     now = text;
     put(read(text), true);
   } catch { /* the page may be restarting: try again */ } finally { poll(); }
@@ -901,7 +946,7 @@ class Page:
         out = []
         if self.busy:
             log = self.job.text() if self.job.running() else ''
-            out.append((f'busy {self.busy}', '', self.doing(self.busy), self.step(log), ''))
+            out.append((f'busy {self.busy} {self.job.started}', '', self.doing(self.busy), self.step(log), ''))
         elif self.stuck is not None:
             out.append(('stuck', 'bad', f'Needs attention: {self.title(self.stuck) or "An app"}', 'An update failed and could not be rolled back. Updates are on hold.',
                         self.button('Retry rollback', 'recover', 'main')))
@@ -913,16 +958,17 @@ class Page:
         return out
 
     def toasts(self):
-        """Messages that come up at the bottom and fade. The script shows each one once."""
-        notes = [(key, kind, head, '' if key.startswith('busy') else text) for key, kind, head, text, _ in self.states()]
+        """Messages that come up at the bottom. The script shows each one once: what runs stays until it ends, the rest fades."""
+        notes = [(key, 'stay' if key.startswith('busy') else kind, head, text) for key, kind, head, text, _ in self.states()]
         if not self.busy and self.job.ended and time.time() - self.job.ended < 30:
             head, text, good = self.outcome()
             notes.append((f'done {self.job.started}', 'go' if good else 'bad', head, text))
         if self.done:
             notes.append((f'saved {time.time()}', 'go', 'Saved', ''))
         return '<div class="toasts">' + ''.join(
-            f'<div class="note toast {kind}" data-key="{e(key)}" role="{"alert" if kind == "bad" else "status"}"><strong>{e(head)}</strong>'
-            + (f'<p class="small">{e(text)}</p>' if text else '') + '</div>' for key, kind, head, text in notes) + '</div>'
+            f'<div class="note toast {kind}" data-key="{e(key)}" role="{"alert" if kind == "bad" else "status"}">'
+            + ('<span class="spin"></span>' if kind == 'stay' else '') + f'<strong>{e(head)}</strong>'
+            + (f'<p class="small">{e(text)}</p>' if text or kind == 'stay' else '') + '</div>' for key, kind, head, text in notes) + '</div>'
 
     def bell(self):
         n = len(self.unread)
@@ -948,7 +994,7 @@ class Page:
         now = ''.join(f'<li class="state"{" data-busy" if key.startswith("busy") else ""}>{"<span class=spin></span>" if key.startswith("busy") else ""}'
                       f'<div><strong>{e(head)}</strong>{f"""<p class="small">{e(text)}</p>""" if text else ""}</div>{button}</li>'
                       for key, _, head, text, button in self.states())
-        return (f'<div id="tray" popover role="dialog" aria-label="Notifications"><div class="row"><h2>Notifications</h2>{self.mark_all()}</div>'
+        return (f'<div id="tray" popover tabindex="-1" role="dialog" aria-label="Notifications"><div class="row"><h2>Notifications</h2>{self.mark_all()}</div>'
                 f'<ul class="list" tabindex="-1">{now}{self.history_rows(rows) or ("" if now else "<li>No activity yet</li>")}</ul>'
                 '<a class="button all" href="/activity">All activity</a></div>')
 
@@ -1254,12 +1300,12 @@ class Page:
                 + '</div><p class="hint">No updates start during backup time. Leave empty if you make no backups.</p>')
         hooks = ''
         for kind, label, hint in (('alerts', 'Discord webhook for problems', 'Failed updates and password links. Keep this channel to yourself.'),
-                                  ('updates', 'Discord webhook for results', 'What was updated, and major upgrades.')):
+                                  ('updates', 'Discord webhook for results', 'What was updated or skipped, and new upgrades.')):
             there = n.get(kind + '_file') and pathlib.Path(n[kind + '_file']).is_file()
             hooks += self.entry(kind, label, hint=hint, kind='password', autocomplete='off', maxlength=300,
                                 placeholder='Saved. Paste a new address to replace it.' if there else 'https://discord.com/api/webhooks/…')
         hooks += self.entry('mention', 'Your Discord user ID', n.get('mention', ''), inputmode='numeric', maxlength=20,
-                            hint='Mentions you when a major upgrade is pending. Set the results channel to "Only @mentions".')
+                            hint='Mentions you when an update is skipped because the disk is full, and when an app was not checked for a week. Set the results channel to "Only @mentions".')
         off = [s for s in self.cfg.names() if not self.cfg.stack(s).opts['enabled']]
         rows = ''.join(f'<li><div><strong>{e(self.title(s))}</strong><p class="small soft">Turned off</p></div>{self.button("Manage", "manage", name=s)}</li>' for s in off)
         try:
@@ -1321,7 +1367,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             here = lambda p: ' aria-current="page"' if self.path.split('?')[0] == p else ''  # noqa: E731
             links = (f'<header><div><a class="brand" href="/">{ICON}Dockback</a><nav>{now.bell()}<a href="/settings"{here("/settings")}>Settings</a></nav></div></header>')
         self.answer('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-                    f'<title>{e(title)}{"" if "Dockback" in title else " · Dockback"}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.json">'
+                    f'<title>{e(title)}{"" if "Dockback" in title else " · Dockback"}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.json">'
                     '<meta name="theme-color" media="(prefers-color-scheme:light)" content="#eef5f8"><meta name="theme-color" media="(prefers-color-scheme:dark)" content="#0b1a24"><link rel="stylesheet" href="/style.css"><script src="/script.js" defer></script></head>'
                     f'<body><a class="skip" href="#main">Skip to content</a>{links}<main id="main" tabindex="-1"{turn}>{body}</main>{tray}</body></html>', code)
 
@@ -1389,7 +1435,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def get(self):
         url = urllib.parse.urlsplit(self.path)
         path = [urllib.parse.unquote(p) for p in url.path.strip('/').split('/')]
-        files = {'/style.css': (CSS, 'text/css'), '/script.js': (SCRIPT, 'text/javascript'), '/icon.svg': (ICON, 'image/svg+xml'),
+        files = {'/style.css': (CSS, 'text/css'), '/script.js': (SCRIPT, 'text/javascript'), '/icon.svg': (ICON, 'image/svg+xml'), '/icon.png': (PNG, 'image/png'),
                  '/manifest.json': (json.dumps({'name': 'Dockback', 'display': 'standalone', 'start_url': '/', 'theme_color': '#0d3b4c',
                                                 'background_color': '#0d3b4c', 'icons': [{'src': '/icon.svg', 'sizes': 'any'}]}), 'application/json')}
         if url.path in files:

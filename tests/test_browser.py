@@ -130,7 +130,9 @@ class Browser(Base):
         p.fill('#find', 'wik')
         web.Handler.job.log.write_text('23:01:02 home: starting new version\n')
         p.wait_for_selector('#tray >> text=Home: starting new version', state='attached')
-        self.assertEqual(p.locator('.toast', has_text='Updating apps').count(), 1, 'said once, not at every step')
+        self.assertEqual(p.locator('.toast', has_text='Updating apps').count(), 1, 'one message, not one for every step')
+        self.assertIn('Home: starting new version', p.locator('.toast').inner_text())
+        place = p.locator('.toast').bounding_box()
         self.assertEqual(p.input_value('#find'), 'wik')
         self.assertEqual(p.evaluate('document.activeElement.id'), 'find')
         with open(self.cfg.history_file, 'a') as f:
@@ -138,9 +140,32 @@ class Browser(Base):
         self.cfg.journal.unlink()
         web.Handler.job.proc.code = 0
         p.wait_for_selector('.toast >> text=1 updated')
+        self.assertEqual(p.locator('.toast').count(), 1, 'the result takes the place of what ran')
+        self.assertLess(abs(p.locator('.toast').bounding_box()['x'] - place['x']), 1)
         self.assertEqual(p.locator('main .note').count(), 0)
+        p.wait_for_timeout(9000)
+        self.assertEqual(p.locator('.toast').evaluate('t => getComputedStyle(t).opacity'), '1')
         p.wait_for_selector('.toast >> text=1 updated', state='detached', timeout=15000)
         self.assertEqual(p.locator('.bell').get_attribute('aria-label'), 'Notifications, 5 unread')
+
+    def test_a_message_can_be_closed_while_the_work_goes_on(self):
+        p = self.page
+        self.cfg.journal.write_text('{"stack": "home"}')
+        real, web.core.running_now = web.core.running_now, lambda cfg: 'update home'
+        self.addCleanup(setattr, web.core, 'running_now', real)
+        look = "document.dispatchEvent(new Event('visibilitychange'))"
+        p.evaluate(look)
+        p.wait_for_selector('.toast.stay >> text=Updating Home…')
+        p.wait_for_timeout(16000)  # longer than any result stays
+        self.assertEqual(p.locator('.toast.stay').evaluate('t => getComputedStyle(t).opacity'), '1')
+        p.click('.toast [aria-label=Dismiss]')
+        self.assertEqual(p.locator('.toast').count(), 0)
+        p.wait_for_timeout(3500)
+        self.assertEqual(p.locator('.toast').count(), 0, 'it stays closed')
+        self.assertEqual(p.locator('.bell.busy').count(), 1)
+        on_top = '''() => { const r = document.querySelector('.bell .count').getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return [t.className, getComputedStyle(t).zIndex] }'''
+        self.assertEqual(p.evaluate(on_top), ['count', '1'])
 
     def test_messages_do_not_move_the_page(self):
         p = self.page
@@ -154,7 +179,52 @@ class Browser(Base):
         box = p.locator('.toast').bounding_box()
         self.assertLessEqual(box['y'] + box['height'], 500)
         p.hover('.toast')  # reading takes as long as it takes
-        self.assertEqual(p.evaluate("getComputedStyle(document.querySelector('.toast')).animationPlayState"), 'paused')
+        self.assertNotIn('leave', p.evaluate("getComputedStyle(document.querySelector('.toast')).animationName"))
+
+    def test_nothing_behind_the_tray_reacts(self):
+        p = self.page
+        spots = p.evaluate('''() => [...document.querySelectorAll('.brand, .bell, nav a, .hero button, .hero a, #find, .card.app .pic, .card.app .pill')]
+            .map(x => x.getBoundingClientRect()).filter(r => r.top >= 0 && r.bottom < innerHeight).map(r => [r.x + r.width / 2, r.y + r.height / 2])''')
+        self.assertGreater(len(spots), 8)
+        looks = '''() => [...document.querySelectorAll('header *, main *')].map(x => { const s = getComputedStyle(x);
+            return [s.backgroundColor, s.borderColor, s.boxShadow, s.color, s.transform, s.outlineStyle].join() }).join(';')'''
+        for again in range(2):
+            p.click('.bell')
+            p.mouse.move(700, 495)
+            p.wait_for_timeout(400)
+            before, box = p.evaluate(looks), p.locator('#tray').bounding_box()
+            outside = [(x, y) for x, y in spots if not (box['x'] <= x <= box['x'] + box['width'] and box['y'] <= y <= box['y'] + box['height'])]
+            self.assertGreater(len(outside), 5)
+            for x, y in outside:
+                p.mouse.move(x, y)
+                p.wait_for_timeout(40)
+                self.assertEqual(p.evaluate('([x, y]) => { const t = document.elementFromPoint(x, y); return [t?.tagName, getComputedStyle(t).cursor] }', [x, y]), ['BODY', 'auto'])
+            p.wait_for_timeout(300)
+            self.assertEqual(p.evaluate(looks), before)
+            self.assertFalse(p.locator('#tip').is_visible())
+            for _ in range(30):
+                p.keyboard.press('Tab')
+                self.assertTrue(p.evaluate("document.activeElement === document.body || !!document.activeElement.closest('#tray')"))
+            if not again:  # the page is built again while it is open
+                self.cfg.record('home', 'updated', '1 → 2')
+                p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                p.wait_for_selector('#tray >> text=1 → 2')
+                self.assertEqual(p.evaluate("[...document.body.children].filter(x => x.id !== 'tray' && !x.inert).length"), 0)
+            p.keyboard.press('Escape')
+            self.assertFalse(p.locator('#tray').is_visible())
+            self.assertEqual(p.locator('[inert]').count(), 0)
+        x, y = p.locator('.bell').evaluate('b => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }')
+        p.mouse.click(x, y)
+        self.assertTrue(p.locator('#tray').is_visible())
+        p.mouse.click(x, y)
+        self.assertFalse(p.locator('#tray').is_visible())
+        p.wait_for_timeout(100)
+        self.assertEqual(p.evaluate('document.activeElement.className'), 'bell')
+        p.keyboard.press('Enter')
+        self.assertTrue(p.locator('#tray').is_visible(), 'the bell has the focus again')
+        p.click('#tray >> text=All activity')
+        p.wait_for_selector('h1:has-text("Activity")')
+        self.assertEqual(p.locator('[inert]').count(), 0)
 
     def test_the_tray_and_marking_as_read(self):
         p = self.page
