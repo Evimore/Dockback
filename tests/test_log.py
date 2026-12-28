@@ -78,8 +78,20 @@ class Log(Retry):
         for text, want in (('token: abc', 'token: ***'), ("API_KEY='a b' x", 'API_KEY=*** x'), ('{"db_password": "x y"}', '{"db_password": ***}'),
                            ('Passwords: passwords 1.32', None), ('secret-app: check failed', None), ('home 1 → 2: home is unhealthy', None),
                            ('Bearer abcdefghijk', 'Bearer ***'), ('https://discord.com/api/webhooks/12/ab-C', 'https://discord.com/api/webhooks/***'),
-                           ('https://x.example.com/setup?code=abc-1', 'https://x.example.com/setup?code=***')):
+                           ('https://x.example.com/setup?code=abc-1', 'https://x.example.com/setup?code=***'),
+                           ('DB_PASS=hunter2 x', 'DB_PASS=*** x'), ('PAPERLESS_DBPASS=a,b', 'PAPERLESS_DBPASS=***'), ('mysql --password hunter2 -h x', 'mysql --password *** -h x'),
+                           ('postgres://u:p/w@h/db', 'postgres://***@h/db'), ('postgres://u:p@w@h/db', 'postgres://***@h/db'),
+                           ('https://hooks.slack.com/services/T0/B0/x', 'https://hooks.slack.com/services/***'), (r'{"password" : "a\"b c", "x": 1}', '{"password" : ***, "x": 1}'),
+                           (r'{\"password\": \"abc\"}', r'{\"password\": ***}'), ('secret="never closed, a b', 'secret=***'), ('/bot123456:AA-b/send', '/bot***/send'),
+                           ('Authorization: Basic YWJj', 'Authorization: Basic ***'), ('compass: 1.2 → 1.3', None), ('3 passed, 1 failed', None),
+                           ('https://registry.example.com:5000/app@sha256:12', None), ('basic configuration', None)):
             self.assertEqual(dockback.mask(text), want or text)
+
+    def test_masking_is_quick_on_any_text(self):
+        for text in 'a' * 60000, 'secret' * 10000, '-' * 60000, 'pass' * 15000, 'x://' * 15000, 'x://a:' * 10000, 'secret="' * 7500, "token='\\" * 7500, '://' + 'a@' * 30000:
+            began = time.monotonic()
+            dockback.mask(text)
+            self.assertLess(time.monotonic() - began, 1, text[:12])
 
     def test_undoing_and_pausing_do_not_change_how_the_last_update_went(self):
         self.cfg.record('one', 'undone', 'x')

@@ -67,14 +67,21 @@ def log(*a):
     print(LINES[-1], flush=True)
 
 
-WORDS = '(?:passw(?:or)?d|passphrase|secret|token|credential|(?:api|access|private|secret|encryption|auth)[_-]?key)'
-SECRETS = [(re.compile(p, re.I), r) for p, r in (
-    (r'(/api/(?:v\d+/)?webhooks/)[\w/-]+', r'\1***'),
-    (r'(\w://)[^\s/@]+@', r'\1***@'),
-    (r'(\b(?:bearer|basic) )[\w.~+/=-]{8,}', r'\1***'),
-    (r'([?&]code=)[\w-]+', r'\1***'),
-    (rf"""([\w-]*{WORDS}[\w-]*(?:["']\s*[=:]\s*|=))("[^"]*"|'[^']*'|[^\s,;}}]+)""", r'\1***'),
-    (rf"""({WORDS}:\s*)("[^"]*"|'[^']*'|[^\s,;}}]+)""", r'\1***'))]
+# Every pattern is quick on any text: nothing before the word is searched for, and what follows it has a limit.
+WORDS = '(?:passw(?:or)?d|passphrase|secret|token|credential|(?:api|access|private|encryption|auth)[_-]?key|{}(?:pass|pwd)(?![a-z]))'
+ANY, WORD = WORDS.format(''), WORDS.format('(?<![a-z])')  # "DBPASS=" is a password, "compass: " is not
+VALUE = r"""(?:"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|(?:[^\s,;}]|[,;}](?=\S))+)"""
+SECRETS = [(re.compile(p, re.I), r'\1***' + end) for p, end in (
+    (r'(/api/(?:v\d+/)?webhooks/)[\w/-]+', ''),
+    (r'(hooks\.slack\.com/\w{1,20}/)[\w/-]+', ''),
+    (r'(/bot)\d{5,}:[\w-]+', ''),
+    (r'(\w://)(?:[^\s/@:]{0,100}:\S{1,300}|[^\s/@]{1,300})@(?!sha256:)', '@'),
+    (r'(\bbearer )[\w.~+/=-]{8,}', ''),
+    (r'(\bauthorization\W{1,5}basic )[\w+/=-]+', ''),
+    (r'([?&]code=)[\w-]+', ''),
+    (rf"""({ANY}[\w-]{{0,40}}(?:\\?["']\s{{0,5}}[=:]\s{{0,5}}|=\s{{0,5}})){VALUE}""", ''),
+    (rf'((?<![\w-])--?[\w-]{{0,40}}{ANY}[\w-]{{0,40}}\s{{1,5}}){VALUE}', ''),
+    (rf'({WORD}:\s{{0,5}}){VALUE}', ''))]
 
 
 def mask(text):
