@@ -342,10 +342,10 @@ class Stack:
         if not complete and copy.is_dir():  # cut off while copying: the app's own data was never touched
             shutil.rmtree(copy)
 
-    def mark_failed(self, ids):
+    def mark_failed(self, ids, good=()):
         state = self.cfg.state()
         failed = state.setdefault('failed', {})
-        failed[self.name] = (failed.get(self.name, []) + ids)[-10:]
+        failed[self.name] = [i for i in failed.get(self.name, []) + ids if i not in good][-10:]
         write_json(self.cfg.state_file, state)
 
     def undo(self, stamp):
@@ -375,7 +375,8 @@ class Stack:
             self.roll_back(job)
             raise Problem(f'could not go back to {stamp} ({e}), so everything is as it was before') from e
         self.cfg.journal.unlink()
-        self.mark_failed([i['id'] for s, i in current.items() if i['id'] != target['images'].get(s, {}).get('id')])
+        good = [i['id'] for i in target['images'].values()]
+        self.mark_failed([i['id'] for i in current.values()], good)
         return safety
 
 

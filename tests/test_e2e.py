@@ -200,6 +200,9 @@ class Good(Case):
         self.assertVersion(2)
         self.assertEqual((self.data / 'precious').read_text(), 'two')
         self.assertTrue((self.data / 'later').exists())
+        self.assertIn('same', self.tool('update'))
+        failed = json.loads((self.tmp / 'copies' / 'state.json').read_text())['failed'][self.id]
+        self.assertNotIn(self.state()['Image'], failed, 'a version you went back to is not a bad one')
 
 
 class Broken(Case):
