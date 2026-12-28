@@ -175,7 +175,7 @@ class Good(Case):
         self.assertEqual(self.copies(), [])
 
         self.publish(2)
-        self.assertIn('app 1.0 → 2.0', self.tool('update'))
+        self.assertIn('updated 1.0 → 2.0', self.tool('update'))
         self.assertVersion(2)
         self.assertEqual(self.schema(), '2')
         self.assertIn('✅ 1 app updated ✅', self.messages[-1][1])
@@ -222,7 +222,7 @@ class Broken(Case):
         self.assertEqual(self.messages[0][0], '/alerts')
         self.assertEqual(len(self.messages), 1, 'a failed run must not also say that all is well')
         self.assertIn('Update failed', self.messages[0][1])
-        self.assertIn('app is unhealthy', self.messages[0][1])
+        self.assertIn(f'{self.id}-app-1 is unhealthy', self.messages[0][1])
         started = self.state()['State']['StartedAt']
         self.assertIn('failed before', self.tool('update'))
         self.assertEqual(self.state()['State']['StartedAt'], started, 'a known bad version must not stop the app')
@@ -270,7 +270,9 @@ class LookAndPause(Case):
         self.assertEqual(json.loads(new.read_text())['updates'], {})
         self.publish(2)
         self.tool('look')
-        self.assertEqual(json.loads(new.read_text())['updates'], {self.id: ['app']})
+        found = json.loads(new.read_text())
+        self.assertEqual(found['updates'], {self.id: ['app']})
+        self.assertEqual(found['versions'][f'{self.id}/app'][1], '2.0', 'known without downloading it')
         self.assertEqual(self.messages, [])
         self.tool('pause', self.id)
         self.assertIn('paused', self.tool('update'))

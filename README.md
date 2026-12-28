@@ -42,32 +42,47 @@ what each app writes to that isn't copied.
 
 ## Install
 
-You need Linux with systemd, Docker with Compose, Python 3.11 or newer, rsync and make.
+You need Linux with systemd, Docker with Compose, Python 3.11 or newer, and rsync. Every app needs its own folder with
+its compose file. Dockback runs on the server itself, not in a container, because it stops
+and replaces containers and must keep running meanwhile.
+
+1. Download the archive of the [latest release](https://github.com/Evimore/Dockback/releases) and unpack it, or clone
+   this repository.
+2. `sudo sh install.sh`. It finds the folders of the apps that are running now, says what to do next, and switches nothing on.
+3. Look at `/etc/dockback.toml`: `stacks_dir` must hold one folder for each app. It can be a list of several.
+4. Try it on one app:
 
 ```sh
-sudo make install                 # the command, its settings file and the timer
-sudoedit /etc/dockback.toml       # at least stacks_dir
 sudo dockback check               # what would be copied and checked; changes nothing
-sudo dockback update some-app     # try it on one app
-sudo systemctl enable dockback-recover.service
-sudo systemctl enable --now dockback.timer
+sudo dockback update some-app
 ```
 
-It runs on Sundays at 05:00. Change that in the settings of the web page, or with `sudo systemctl edit dockback.timer`.
-For messages on Discord, fill in `[notify]` and see how they look with `sudo dockback test-message`:
-failures go to one channel, and routine results to another that you can set to "Only @mentions". Turn off any other
-automatic updater first, so that they don't work against each other.
+5. Switch it on:
+
+```sh
+sudo systemctl enable dockback-recover.service     # rolls back an update that a power cut interrupted
+sudo systemctl enable --now dockback.timer         # updates on Sundays at 05:00
+```
+
+Turn off any other automatic updater first, so that they don't work against each other.
+
+**Upgrade** Dockback the same way: unpack the new release and run `sudo sh install.sh`. Settings and restore points
+stay, and the web page restarts by itself. **Remove** it with `sudo sh install.sh --uninstall`, which also leaves them.
 
 ## The web page
 
-From the page you can see every app and its version, check for updates (it also checks once a day), install them, approve major upgrades, roll back
-to a restore point, and pause an app. Its settings hold the schedule, restore points, Discord, and each app's name, address and icon. It's optional: everything also works from the command line.
+It shows every app with its version. Small badges say how many of its containers have an update or a major upgrade. On
+the page of an app they are beside each container. Point at a badge, tap it or reach it with the keyboard to read what is new.
+You can install updates, approve upgrades, roll back to a restore point, and pause an app. The settings hold the schedule,
+restore points, Discord, and each app's name, address and icon. It also checks for updates once a day. The page is optional:
+everything works from the command line too.
 
 1. Fill in `[web]` in `/etc/dockback.toml`. `url` is the exact address you'll open.
-2. Point your reverse proxy or tunnel at `127.0.0.1:8099`. Use HTTPS, and pass the original `Host` on.
+2. To open it from other devices, point a reverse proxy or tunnel at `127.0.0.1:8099`. Use HTTPS, and pass the original `Host` on.
 3. `sudo systemctl enable --now dockback-web.service`
-4. Open the address and set a password with the link it sends to Discord, or with the one from
-   `sudo dockback-web setup-link`. A link works once, for an hour.
+4. Set a password with the link from `sudo dockback-web setup-link`. A link works once, for an hour.
+5. For messages, add Discord webhooks on the Settings page and press "Send test". Problems go to one channel, and routine results to
+   another that you can set to "Only @mentions".
 
 **The page can change every app on the server, so don't put it on the open internet with only its password.** Keep it
 on your own network or VPN, or put a login such as Cloudflare Access or Authelia in front of it. Otherwise strangers can
@@ -76,8 +91,11 @@ ask for setup links and lock you out for five minutes with wrong passwords.
 Settings changed on the page are kept in `settings.json` in `copies_dir` and win over `/etc/dockback.toml`. Folders, commands and
 the page's own address can only be set in the file.
 
-**Upgrades** lists every newer major version: those you approve on the page, and those that Dockback leaves to you, such as
-PostgreSQL, whose data has to be moved by hand. For PostgreSQL it also says how long your version gets security fixes.
+**Names** come from Docker. An app is called what its folder is called, until you give it another name in its settings. Inside,
+each service has the name of its container.
+
+**Upgrades** are newer major versions. Some you approve on the page. Others Dockback leaves to you, such as PostgreSQL,
+whose data has to be moved by hand; the badge says how long your version still gets security fixes.
 
 **Whoever can read the Discord channel for alerts can choose a new password**, because the links go there. Keep that
 channel to yourself, or leave `alerts_file` out and use `setup-link`.
@@ -106,7 +124,19 @@ when one is out. An app with an exact version, such as `app:1.2.3`, stays where 
 - The app is down while its data is copied: seconds for most, minutes for many gigabytes.
 - **Restore points are on the same machine, so they aren't a backup.**
 - Restore points contain whatever passwords the app stores. Only root can open the folder.
-- Apps in `stacks_dir` must be started under their folder's name, which is what Compose does by itself.
+- Containers started without Compose aren't updated. Settings lists them, and everything else Dockback can't manage, with the reason.
 - Services that build their own image aren't updated.
+
+## When something is wrong
+
+| You see | Do this |
+|---|---|
+| An app is missing | Look under "Not managed" in Settings. Its folder may not be in `stacks_dir`, or it runs under another name: set `project` for it |
+| "Wrong address" | Open exactly the `url` from `[web]`, and let the reverse proxy pass the original `Host` on |
+| "Not checked" | The registry limits requests or did not answer. It is tried again every hour |
+| An update fails each time | `sudo dockback --again update some-app` shows why. A slow app may need more "Minutes to become healthy" |
+| "Needs attention" | The old version did not start either. Repair the app, then press "Retry rollback" or run `sudo dockback recover` |
+| Forgotten password | `sudo dockback-web setup-link` |
+| The page does not open | `sudo systemctl status dockback-web` and `sudo journalctl -u dockback-web` |
 
 All settings are explained in [dockback.example.toml](dockback.example.toml).

@@ -1,4 +1,4 @@
-# Only settings for the code checker: Dockback is one file with no dependencies, installed by `make install`.
+# Only settings for the code checker: Dockback is one file with no dependencies, installed by `install.sh`.
 [tool.ruff]
 line-length = 120
 target-version = "py311"

@@ -34,7 +34,8 @@ import json, sys
 data, a = json.load(open({data!r})), sys.argv[1:]
 if a[0] == 'ps':
     stack = next((x.split('project=')[1] for x in a if 'project=' in x), None)
-    print(*(c['Id'] for c in data['containers'] if stack in (None, c['Config']['Labels']['com.docker.compose.project'])))
+    names = [c['Config']['Labels'].get('com.docker.compose.project') for c in data['containers']]
+    print(*(c['Id'] for c, n in zip(data['containers'], names) if (n == stack if stack else n or '-q' in a)))
 elif a[0] == 'inspect':
     print(json.dumps([c for c in data['containers'] if c['Id'] in a]))
 elif a[:2] == ['image', 'inspect']:
@@ -45,7 +46,7 @@ elif a[:2] == ['image', 'inspect']:
 elif a[0] == 'compose' and 'config' in a:
     stack = a[a.index('-p') + 1]
     print(json.dumps({{'services': {{c['Config']['Labels']['com.docker.compose.service']: {{'image': c['Config']['Image']}} for c in
-                      data['containers'] if c['Config']['Labels']['com.docker.compose.project'] == stack}}}}))
+                      data['containers'] if c['Config']['Labels'].get('com.docker.compose.project') == stack}}}}))
 elif a[0] in ('buildx', 'tag'):
     print('sha256:none')
 else:
@@ -84,8 +85,9 @@ def build(tmp, port):
                 'Labels': {'org.opencontainers.image.version': version}, 'Env': env}})
             images.append({'Id': f'sha256:{key_old}', 'RepoTags': old, 'Created': '2029-12-01', 'Config': {
                 'Labels': {'org.opencontainers.image.version': '.'.join([*version.split('.')[:-1], '0'])}, 'Env': env}})
-            containers.append({'Id': key, 'Image': f'sha256:{key}', 'Mounts': [], 'Config': {'Image': ref, 'Labels': {
-                'com.docker.compose.project': name, 'com.docker.compose.service': s}},
+            containers.append({'Id': key, 'Name': f'/{s}' if s == name or s.startswith(name) else f'/{key}', 'Image': f'sha256:{key}', 'Mounts': [], 'Config': {'Image': ref, 'Labels': {
+                'com.docker.compose.project': name, 'com.docker.compose.service': s,
+                'com.docker.compose.project.working_dir': str(d)}},
                 'State': {'Running': True, 'StartedAt': 'x', 'Health': {'Status': health} if health else None}})
         (d / 'compose.yml').write_text(text)
         if name in ('home', 'media', 'photos', 'documents'):
@@ -94,6 +96,10 @@ def build(tmp, port):
                 (c / 'dir0').mkdir(parents=True)
                 (c / 'copy.json').write_text(json.dumps({'images': {s: {} for s, _, _ in services}, 'wanted': [], 'sources': {},
                                                          'exclude': [], 'compose': text}))
+    for name, labels in ('tunnel', {}), ('monitor-web-1', {'com.docker.compose.project': 'monitor', 'com.docker.compose.service': 'web',
+                                                           'com.docker.compose.project.working_dir': '/srv/monitor'}):
+        containers.append({'Id': name, 'Name': f'/{name}', 'Image': 'sha256:other', 'Mounts': [], 'Config': {'Image': 'example/other', 'Labels': labels},
+                           'State': {'Running': True, 'StartedAt': 'x'}})
     settings += 'watch = []\n'
     settings = settings.replace('[stacks.cloud]\n', '''[stacks.cloud]
 watch = [{ service = "cloud", image = "example/cloud:latest", env = "APP_MAJOR", upgrade = true },
@@ -116,10 +122,11 @@ listen = ["127.0.0.1:{port}"]
 {settings}''')
     copies.mkdir(exist_ok=True)
     (copies / 'new.json').write_text(json.dumps({
-        'time': int(now - 720), 'updates': {n: a[2] for n, a in APPS.items() if a[2]}, 'unknown': [],
-        'majors': {'cloud/cloud': {'have': 30, 'newest': 31, 'upgrade': True}, 'cloud/cloud-db': {'have': 16, 'newest': 17, 'upgrade': False}}}))
+        'time': int(now - 720), 'updates': {n: a[2] for n, a in APPS.items() if a[2]}, 'unknown': [], 'versions': {
+            'documents/documents': ['', '2.14.3'], 'home/home': ['', '2030.1.3'], 'music/music': ['', '0.55.0']},
+        'majors': {'cloud/cloud': {'have': 30, 'newest': 31, 'upgrade': True}, 'cloud/cloud-db': {'have': 16, 'newest': 18, 'upgrade': False}}}))
     (copies / 'paused.json').write_text('["wiki"]')
-    history = [(8.1, 'photos', 'updated', 'photos 1.120.0 → 1.121.0'), (8.1, 'home', 'updated', 'home 2030.1.0 → 2030.1.2'),
+    history = [(8.1, 'photos', 'updated', '1.120.0 → 1.121.0'), (8.1, 'home', 'updated', '2030.1.0 → 2030.1.2'),
                (8, 'music', 'undone', 'music 0.54.1 → 0.55.0: music is unhealthy'),
                (6, 'media', 'went back', 'to the copy ' + time.strftime('%Y-%m-%d_%H%M%S', time.localtime(now - 8 * 86400))),
                (5.9, 'media', 'updated', 'media 10.10.0 → 10.10.3'), (3, 'wiki', 'paused', '')]

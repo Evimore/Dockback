@@ -1,7 +1,7 @@
 # Dockback: notes for agents
 
 `dockback` updates Docker Compose stacks and undoes updates that fail. `dockback-web` is its web page: it only shows
-what `dockback` knows and starts `dockback` commands. Each is one Python file. Read
+what `dockback` knows and starts `dockback` commands. Each is one Python file. `install.sh` installs and upgrades both. Read
 [README.md](README.md) for what it promises.
 
 ## Ground rules

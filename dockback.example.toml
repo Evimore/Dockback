@@ -1,24 +1,24 @@
 # Settings for Dockback. Copy to /etc/dockback.toml. What you change on the web page wins over this file.
 
-stacks_dir = "/opt/stacks"            # one folder per app, each with its compose file
+stacks_dir = "/opt/stacks"            # holds one folder for each app, with its compose file. Several: ["/opt/stacks", "/srv/apps"]
 copies_dir = "/var/lib/dockback"      # where restore points go; must be outside stacks_dir
 status_file = ""                      # a small JSON file with counts for a dashboard, without app names
 min_free_gb = 10                      # never fill the disk further than this
 
-# Files that each hold one Discord webhook address. Leave them out for no messages.
-# Keep them readable by root only: anyone with the address can post.
+# Discord, easiest to set up on the web page. Each file holds one webhook address. Keep them readable by root only:
+# anyone with the address can post.
 [notify]
-updates_file = "/etc/dockback/updates-webhook"   # what was updated
-alerts_file = "/etc/dockback/alerts-webhook"     # what failed
-mention = ""                                     # your Discord user ID: pings you for major upgrades, and for apps
-                                                 # not checked for a week. Set the channel to "Only @mentions"
-avatar = ""                                      # address of a picture for the messages
+# updates_file = "/etc/dockback/updates-webhook"   # what was updated
+# alerts_file = "/etc/dockback/alerts-webhook"     # what failed
+# mention = "123456789012345678"                   # your Discord user ID: pings you for major upgrades, and for apps
+                                                   # not checked for a week. Set the channel to "Only @mentions"
+# avatar = "https://example.com/icon.png"          # a picture for the messages
 
 # The web page (dockback-web). It can change every app, so read "The web page" in the README first.
 [web]
-url = "https://dockback.example.com"     # the exact address you open it by
+url = "http://localhost:8099"            # the exact address you open it by, such as https://dockback.example.com
 listen = ["127.0.0.1:8099"]              # only this machine, for a reverse proxy or tunnel on it
-timezone = "Europe/London"               # leave out to use the server's
+# timezone = "Europe/London"             # when left out, the server's
 
 # These apply to every app. The values shown are the ones used when you leave them out.
 [defaults]
@@ -30,23 +30,25 @@ stop_timeout = 60     # seconds an app gets to shut down cleanly
 keep = 3              # restore points to keep for each app
 enabled = true        # false: never touch it
 
-# Settings for one app go under its folder name.
-[stacks.media-server]
-title = "Media Server"                    # its name and address in messages
-link = "https://media.example.com"
-icon = "https://example.com/media.png"    # a picture for the web page; its first letter when left out
-exclude = ["config/cache", "config/transcodes"]
+# Settings for one app go under its folder name. Everything here is an example.
 
-[stacks.backup-tool]
-busy = "pgrep -x restic"     # skip this time if the command succeeds
+# [stacks.media-server]
+# title = "Media Server"                    # its name and address in messages
+# link = "https://media.example.com"
+# icon = "https://example.com/media.png"    # a picture for the web page; its first letter when left out
+# project = "media"                         # when the app was started under another name than its folder
+# exclude = ["config/cache", "config/transcodes"]
 
-[stacks.cloud]
-timeout = 1200
+# [stacks.backup-tool]
+# busy = "pgrep -x restic"     # skip this time if the command succeeds
+
+# [stacks.cloud]
+# timeout = 1200
 # Tell me about major upgrades, which the tag in the compose file doesn't follow.
 # "env" is the variable inside the image that holds its version.
 # With "upgrade", the web page gets a button that moves the tag in the compose file up by one, such as cloud:30 to
 # cloud:31. Leave it out for databases like Postgres, whose data must be converted by hand.
-watch = [
-  { service = "cloud", image = "cloud:latest", env = "CLOUD_VERSION", upgrade = true },
-  { service = "db", image = "postgres:alpine", env = "PG_MAJOR" },
-]
+# watch = [
+#   { service = "cloud", image = "cloud:latest", env = "CLOUD_VERSION", upgrade = true },
+#   { service = "db", image = "postgres:alpine", env = "PG_MAJOR" },
+# ]

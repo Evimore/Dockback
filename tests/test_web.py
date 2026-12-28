@@ -1,6 +1,5 @@
 """The web page: who gets in, and what a request may do. No Docker needed: python3 -m unittest tests.test_web"""
 import concurrent.futures
-import contextlib
 import http.client
 import json
 import os
@@ -292,22 +291,121 @@ class Web(unittest.TestCase):
         with web.core.lock(cfg, 'look'):
             pass  # a missing folder must not stop anything
 
-    def test_major_upgrades_are_shown_with_their_app(self):
+    def test_badges_say_what_waits_and_for_which_container(self):
         self.set_up_and_log_in()
         home, app = self.ask('GET', '/').text, self.ask('GET', '/app/cloud').text
-        self.assertIn('>Upgrade pending</span>', home)
-        for page in home, app:
-            self.assertIn('href="/upgrade/cloud/cloud">Review upgrade</a>', page)
-            self.assertIn("<strong>Cloud&#x27;s database</strong>", page)
-            self.assertIn('PostgreSQL 16 → 17', page)
-        self.assertIn('Version 17 available', home, 'also on the card of its app')
-        self.assertIn('2 upgrades</a>', home)
-        self.assertNotIn('Upgrades</h2>', self.ask('GET', '/app/home').text)
+        self.assertIn('>2 upgrades<span class="hide">: cloud\ncloud-db</span></button>', home)
+        self.assertIn('>1 update<span class="hide">: home</span></button>', home)
+        self.assertNotIn('Upgrades</h2>', home + app)
+        cards = home[home.index('<ul class="apps">'):home.index('Recent activity')]
+        self.assertNotIn('16.4', cards, 'other services are only on the page of their app')
+        self.assertIn('<strong>cloud-db</strong>', app)
+        self.assertIn(': PostgreSQL 16 → 18\nNothing to do now. Version 16 gets', app)
+        self.assertIn('data has to be moved by hand', app)
+        self.assertIn(': 30 → 31\nInstalled when you approve it.</span>', app)
+        self.assertEqual(re.findall('href="(/upgrade/[^"]+)">Review upgrade', app), ['/upgrade/cloud/cloud'])
+        self.assertIn(': 2030.1.2 → 2030.1.3</span>', self.ask('GET', '/app/home').text)
+        self.assertIn('failed before and was rolled back', self.ask('GET', '/app/music').text)
+        self.assertIn('<strong>documents-broker</strong>', self.ask('GET', '/app/documents').text)
+
+    def test_what_an_update_badge_says(self):
+        self.assertEqual(web.about_update('1.2', '1.3', False), '1.2 → 1.3')
+        self.assertEqual(web.about_update('1.2', '1.2', False), '1.2, newer build')
+        self.assertEqual(web.about_update('1.2', '', False), '1.2 → newer build')
+
+    def test_the_list_can_show_only_some_apps(self):
+        self.set_up_and_log_in()
+
+        def shown(which):
+            return re.findall('<strong><a href="/app/([^"]+)"', self.ask('GET', '/?show=' + which).text.split('Recent activity')[0])
+
+        self.assertEqual(shown('updates'), ['documents', 'home'])
+        self.assertEqual(shown('upgrades'), ['cloud'])
+        self.assertEqual(shown('problems'), ['music'])
+        self.assertEqual(len(shown('<nonsense>')), len(demo.APPS))
+        self.assertIn('2 with updates</a>', self.ask('GET', '/').text)
+
+    def test_containers_that_cannot_be_managed_are_listed_with_the_reason(self):
+        self.set_up_and_log_in()
+        page = self.ask('GET', '/settings').text
+        self.assertIn('<strong>tunnel</strong><p class="small soft">Started without Compose</p>', page)
+        self.assertIn('<strong>monitor</strong><p class="small soft">Its folder /srv/monitor is not in stacks_dir</p>', page)
+        data = json.loads((self.tmp / 'data.json').read_text())
+        for c in data['containers']:
+            if c['Name'] == '/notes':
+                c['Config']['Labels']['com.docker.compose.project'] = 'my-notes'
+        (self.tmp / 'data.json').write_text(json.dumps(data))
+        self.assertIn('Runs as &quot;my-notes&quot;, but its folder is &quot;notes&quot;.', self.ask('GET', '/settings').text)
+        self.conf.write_text(self.conf.read_text().replace('[stacks.notes]\n', '[stacks.notes]\nproject = "my-notes"\n'))
+        self.assertNotIn('my-notes', self.ask('GET', '/settings').text)
+        self.assertIn('Healthy', self.ask('GET', '/app/notes').text)
+
+    def test_apps_can_be_in_several_folders_with_any_name(self):
+        self.set_up_and_log_in()
+        other = self.tmp / 'more' / 'My App #1'
+        other.mkdir(parents=True)
+        (other / 'compose.yml').write_text('services: {}')
+        self.conf.write_text(self.conf.read_text().replace(f'stacks_dir = "{self.tmp}/stacks"', f'stacks_dir = ["{self.tmp}/stacks", "{self.tmp}/more"]'))
+        page = self.ask('GET', '/').text
+        self.assertIn('<a href="/app/My%20App%20%231">My App #1</a>', page)
+        self.assertEqual(self.ask('GET', '/app/My%20App%20%231').status, 200)
+        self.assertEqual(self.save('save-app', name='My App #1', timeout='3').headers['Location'], '/app/My%20App%20%231?saved')
+        st = web.core.Config(self.conf).stack('My App #1')
+        self.assertEqual((st.project, st.tag('web', 'x')), ('myapp1', 'localhost/dockback/myapp1-web:x'))
+
+    def test_every_compose_file_is_used(self):
+        st = self.cfg.stack('home')
+        self.assertEqual(st.compose_files(), [st.file])
+        (st.dir / 'compose.override.yml').write_text('')
+        self.assertEqual(st.compose_files(), [st.file, st.dir / 'compose.override.yml'])
+        (st.dir / '.env').write_text('A=1\nCOMPOSE_FILE=compose.yml:extra.yml\n')
+        self.assertEqual(st.compose_files(), [st.file, st.dir / 'extra.yml'])
+
+    def test_problems_with_the_server_are_said_plainly(self):
+        self.set_up_and_log_in()
+        docker = self.tmp / 'bin' / 'docker'
+        working = docker.read_text()
+        docker.write_text('#!/bin/sh\necho "failed to connect to the docker API at unix:///var/run/docker.sock" >&2\nexit 1\n')
+        a = self.ask('GET', '/')
+        self.assertEqual(a.status, 503)
+        self.assertIn('Docker is not reachable', a.text)
+        self.assertEqual(self.ask('GET', '/settings').status, 200, 'the settings still open')
+        docker.write_text(working)
+        (self.tmp / 'stacks').rename(self.tmp / 'gone')
+        self.assertIn('does not exist. Check stacks_dir', self.ask('GET', '/').text)
+        (self.tmp / 'stacks').mkdir()
+        page = self.ask('GET', '/').text
+        self.assertIn('No apps found', page)
+        self.assertIn(f'{self.tmp}/stacks', page)
+        with self.assertRaisesRegex(web.core.Problem, 'no-such-program is not installed'):
+            web.core.run('no-such-program')
+
+    def test_what_was_typed_is_kept_when_it_cannot_be_saved(self):
+        self.set_up_and_log_in()
+        a = self.save('save-app', name='home', title='New name', link='nonsense', timeout='3', exclude='cache')
+        self.assertEqual(a.status, 400)
+        self.assertIn('Addresses must start with', a.text)
+        for text in 'value="New name"', 'value="nonsense"', '>cache</textarea>':
+            self.assertIn(text, a.text)
+
+    def test_the_example_settings_work(self):
+        text = (demo.ROOT / 'dockback.example.toml').read_text()
+        self.conf.write_text(text.replace('/opt/stacks', f'{self.tmp}/stacks').replace('/var/lib/dockback', f'{self.tmp}/copies'))
+        cfg = web.core.Config(self.conf)
+        self.assertEqual((cfg.notify.get('alerts_file'), cfg.web['url']), (None, 'http://localhost:8099'))
 
     def test_advice_about_postgres_follows_its_support(self):
-        self.assertEqual(web.advice('PostgreSQL', 60), ('Nothing to do now. Version 60 gets security fixes until November 2072.', False))
-        self.assertTrue(web.advice('PostgreSQL', 11)[1])
-        self.assertNotIn('Nothing to do', web.advice('MySQL', 8)[0])
+        self.assertEqual(web.advice('PostgreSQL', 60), 'Nothing to do now. Version 60 gets security fixes until November 2072.')
+        self.assertIn('Upgrade soon', web.advice('PostgreSQL', 11))
+        self.assertNotIn('Nothing to do', web.advice('MySQL', 8))
+
+    def test_the_image_for_this_machine_is_read(self):
+        info = {'linux/arm64/v8': {'config': 1}, 'linux/amd64': {'config': 2}, 'unknown/unknown': {}}
+        original = web.core.os.uname
+        self.addCleanup(setattr, web.core.os, 'uname', original)
+        for machine, want in ('aarch64', 1), ('x86_64', 2), ('riscv64', 1):
+            web.core.os.uname = lambda m=machine: type('U', (), {'machine': m})
+            self.assertEqual(web.core.for_this_machine(info), {'config': want})
 
     def save(self, what, **form):
         return self.ask('POST', f'/do/{what}', form | {'csrf': self.csrf})
@@ -345,7 +443,7 @@ class Web(unittest.TestCase):
         web.core.write_json(self.cfg.page_file, {'stacks_dir': '/', 'copies_dir': '/', 'status_file': '/x', 'web': {'url': 'x', 'listen': ['x']},
                                                  'defaults': {'busy': 'x'}, 'stacks': {'home': {'busy': 'x', 'data': ['/'], 'keep': 3}}})
         cfg = web.core.Config(self.conf)
-        self.assertEqual((cfg.stacks_dir, cfg.copies, cfg.web['url']), (self.cfg.stacks_dir, self.cfg.copies, self.cfg.web['url']))
+        self.assertEqual((cfg.stacks_dirs, cfg.copies, cfg.web['url']), (self.cfg.stacks_dirs, self.cfg.copies, self.cfg.web['url']))
         self.assertEqual((cfg.stack('home').opts['busy'], cfg.stack('home').opts['keep']), ('', self.cfg.stack('home').opts['keep']))
 
     def test_webhooks_are_checked_and_never_shown(self):
@@ -399,7 +497,7 @@ class Web(unittest.TestCase):
         self.assertEqual((target / 'data').read_text(), 'target', 'refused before anything is written')
         st.opts['exclude'] = ['cache']
         (source / 'cache' / 'x').touch()
-        with contextlib.suppress(FileNotFoundError):  # rsync is not needed for the other tests
+        if web.core.shutil.which('rsync'):  # not needed for the other tests
             st.sync(source, target)
             self.assertEqual(((target / 'data').read_text(), (target / 'cache' / 'x').exists()), ('source', False))
 

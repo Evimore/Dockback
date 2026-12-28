@@ -1,7 +1,7 @@
 name: Release
 
 # "Run workflow" on the Actions tab releases main as the version typed in, with one archive that
-# holds what `make install` needs, and its checksum.
+# holds what `install.sh` needs, and its checksum.
 on:
   workflow_dispatch:
     inputs:

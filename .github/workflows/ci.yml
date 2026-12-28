@@ -17,7 +17,21 @@ jobs:
       - run: pipx run ruff==0.17.8 check
       - run: systemd-analyze verify --man=no systemd/*.timer || true
       - run: sh -n .claude/git-hooks/*
-      - run: python3 -m unittest -v tests.test_messages tests.test_web tests.test_retry
+      - run: shellcheck install.sh
+      - run: python3 -m unittest -v tests.test_messages tests.test_web tests.test_retry tests.test_install
+
+  install:
+    name: Install, upgrade and uninstall
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get -qq install rsync
+      - run: make dist VERSION=0.0.1 && mkdir unpacked && tar -xzf build/dockback-0.0.1.tar.gz -C unpacked --strip-components=1
+      - run: sudo sh unpacked/install.sh
+      - run: sudo mkdir -p /opt/stacks && sudo dockback check && sudo systemctl enable --now dockback-web.service
+      - run: sleep 2; curl -fsS http://localhost:8099/healthz && curl -fsS http://localhost:8099 | grep "Set up Dockback" && sudo dockback-web setup-link
+      - run: sudo sh unpacked/install.sh | grep "Upgraded to dockback 0.0.1" && sleep 2 && curl -fsS http://localhost:8099/healthz
+      - run: sudo sh unpacked/install.sh --uninstall && ! command -v dockback && sudo test -e /etc/dockback.toml
 
   test:
     name: Test (${{ matrix.case }})
