@@ -34,6 +34,10 @@ A version that failed is skipped until a newer one comes out. The last three res
 so you can also roll back later. If the power goes out halfway, the update is rolled back at the next
 start. Files that didn't change take no extra space from one restore point to the next.
 
+**Backups** that read an app's files while it is updated can hold a mix of old and new ones. Set "Backup time" in the
+settings, such as 02:00 to 04:30, and no update starts then. One that is already running finishes, and the rest of the
+run waits and goes on afterwards. Rolling back always works.
+
 When a registry doesn't answer or limits requests, as Docker Hub does, the scheduled run tries those apps again
 for up to six hours. After that they show as "Not checked", never as up to date.
 
@@ -74,7 +78,7 @@ stay, and the web page restarts by itself. **Remove** it with `sudo sh install.s
 It shows every app with its version. Small badges say how many of its containers have an update or a major upgrade. On
 the page of an app they are beside each container. Point at a badge, tap it or reach it with the keyboard to read what is new.
 You can install updates, approve upgrades, roll back to a restore point, and pause an app. The settings hold the schedule,
-restore points, Discord, and each app's name, address and icon. It also checks for updates once a day. The page is optional:
+backup time, restore points, Discord, and each app's name, address and icon. It also checks for updates once a day. The page is optional:
 everything works from the command line too.
 
 1. Fill in `[web]` in `/etc/dockback.toml`. `url` is the exact address you'll open.
@@ -136,6 +140,8 @@ when one is out. An app with an exact version, such as `app:1.2.3`, stays where 
 |---|---|
 | An app is missing | Look under "Not managed" in Settings. Its folder may not be in `stacks_dir`, or it runs under another name: set `project` for it |
 | "Wrong address" | Open exactly the `url` from `[web]`, and let the reverse proxy pass the original `Host` on |
+| An update button is gray | It is backup time. Point at the button or tap it to see until when |
+| An app "is in several folders" | Two folders in `stacks_dir` hold an app with the same name. Rename one, or Dockback can't tell which is meant |
 | "Not checked" | The registry limits requests or did not answer. It is tried again every hour |
 | An update fails each time | `sudo dockback --again update some-app` shows why. A slow app may need more "Minutes to become healthy" |
 | "Needs attention" | The old version did not start either. Repair the app, then press "Retry rollback" or run `sudo dockback recover` |

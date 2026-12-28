@@ -21,6 +21,8 @@ import time
 import unittest
 import uuid
 
+from tests import demo
+
 TOOL = pathlib.Path(__file__).resolve().parent.parent / 'dockback'
 
 # Like many real apps: a new version changes the data in a way the old version cannot read.
@@ -317,6 +319,34 @@ class CrashLoop(Case):
         self.start(self.simple(), 'busy = "true"')
         self.publish(2)
         self.assertIn('App is busy', self.tool('update'))
+        self.assertVersion(1)
+
+
+    def test_backup_time_that_starts_during_the_download(self):
+        """Nothing is touched until it ends, then the update goes on. A rollback doesn't wait."""
+        self.publish(1)
+        self.start(self.simple())
+        self.publish(2)
+        tool = demo.load('dockback')
+        calls, seen = [], []
+
+        def until(cfg, at=None):
+            calls.append(time.time())
+            if len(calls) == 4:  # asked at the start, before waiting, before the app, and after the download
+                seen.append(calls[-1] + 3)
+            if seen and time.time() < seen[0]:
+                self.assertVersion(1)
+                self.assertEqual(self.copies(), [])
+                return seen[0]
+            return None
+        tool.Config.backup_until = until
+        self.assertEqual(tool.main(['--config', str(self.conf), 'update']), 0)
+        self.assertGreater(len(calls), 5)
+        self.assertVersion(2)
+        self.assertEqual(len(self.messages), 1)
+        self.conf.write_text('backup_time = "00:00-23:59"\n' + self.conf.read_text())
+        self.assertIn('It is backup time', self.tool('update', code=1))
+        self.tool('--yes', 'undo', self.id)
         self.assertVersion(1)
 
 

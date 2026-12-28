@@ -14,7 +14,8 @@
 
 Options: --config FILE (default /etc/dockback.toml), --yes (undo without asking),
          --again (update: also try a version that failed or was rolled back before),
-         --retry (update: when a registry does not answer, try those apps again for up to six hours), --version
+         --retry (update: wait for backup time to end, and when a registry does not answer, try those apps again for up
+         to six hours), --version
 """
 import concurrent.futures
 import contextlib
@@ -98,15 +99,13 @@ def write_json(path, data):
 
 
 # What the web page may change. Folders, commands and addresses only come from the settings file.
-PAGE_SETTINGS = {'notify': {'mention', 'updates_file', 'alerts_file'}, 'web': {'timezone'}, 'defaults': {'timeout', 'keep'},
+PAGE_SETTINGS = {'': {'min_free_gb', 'backup_time'}, 'notify': {'mention', 'updates_file', 'alerts_file'}, 'web': {'timezone'}, 'defaults': {'timeout', 'keep'},
                  'stacks': {'title', 'link', 'icon', 'timeout', 'exclude', 'enabled'}}
 
 
 def with_page_settings(raw, page):
     """The settings file, with what was changed on the web page on top."""
-    out = dict(raw)
-    if 'min_free_gb' in page:
-        out['min_free_gb'] = page['min_free_gb']
+    out = raw | {k: v for k, v in page.items() if k in PAGE_SETTINGS['']}
     for part in 'notify', 'web', 'defaults':
         if changed := {k: v for k, v in page.get(part, {}).items() if k in PAGE_SETTINGS[part]}:
             out[part] = raw.get(part, {}) | changed
@@ -123,8 +122,19 @@ def check_folders(name, folders):
             raise Problem(f'exclude for {name} must name folders, without patterns: {f!r}')
 
 
+def time_span(text):
+    """'02:00-04:30' as two times, or None when it is empty."""
+    if not text:
+        return None
+    m = re.fullmatch(r'([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)', str(text))
+    if not m or m[1] + m[2] == m[3] + m[4]:
+        raise Problem(f'backup_time must be like "02:00-04:30", not "{text}"')
+    return datetime.time(int(m[1]), int(m[2])), datetime.time(int(m[3]), int(m[4]))
+
+
 class Config:
     def __init__(self, path):
+        self.path = path
         with open(path, 'rb') as f:
             raw = self.from_file = tomllib.load(f)
         for key in 'stacks_dir', 'copies_dir':
@@ -132,14 +142,15 @@ class Config:
                 raise Problem(f'{key} is missing in {path}')
         self.page_file = pathlib.Path(raw['copies_dir']) / 'settings.json'
         raw = with_page_settings(raw, read_json(self.page_file, {}))
-        unknown = set(raw) - {'stacks_dir', 'copies_dir', 'min_free_gb', 'status_file', 'notify', 'web', 'defaults', 'stacks'}
+        unknown = set(raw) - {'stacks_dir', 'copies_dir', 'min_free_gb', 'backup_time', 'status_file', 'notify', 'web', 'defaults', 'stacks'}
         if unknown:
             raise Problem(f'unknown settings in {path}: {", ".join(sorted(unknown))}')
         dirs = raw['stacks_dir'] if isinstance(raw['stacks_dir'], list) else [raw['stacks_dir']]
-        self.stacks_dirs = [pathlib.Path(d).resolve() for d in dirs]
+        self.stacks_dirs = list(dict.fromkeys(pathlib.Path(d).resolve() for d in dirs))
         self.copies = pathlib.Path(raw['copies_dir'])
         self.status_file = raw.get('status_file', '')
         self.min_free = raw.get('min_free_gb', 10) * 10**9
+        self.backup = time_span(raw.get('backup_time'))
         self.notify = raw.get('notify', {})
         if not re.fullmatch(r'(\d{15,20})?', str(self.notify.get('mention', ''))):
             raise Problem('mention under [notify] must be a Discord user ID, in quotes: only digits')
@@ -164,21 +175,62 @@ class Config:
         self.history_file = self.copies / 'history.jsonl'
         FOUND.update(read_json(self.copies / 'versions.json', {}))
 
+    def backup_until(self, at=None):
+        """When backup time ends, if it is backup time now (or at another moment), else None."""
+        if not self.backup:
+            return None
+        at = time.time() if at is None else at
+        zone = zoneinfo.ZoneInfo(self.web['timezone']) if self.web.get('timezone') else None
+        for days in 0, 1:  # it can have started yesterday
+            day = datetime.datetime.fromtimestamp(at, zone).date() - datetime.timedelta(days)
+            start, end = (datetime.datetime.combine(day, t, zone) for t in self.backup)
+            if end <= start:
+                end += datetime.timedelta(1)
+            if start.timestamp() <= at < end.timestamp():
+                return end.timestamp()
+        return None
+
+    def backup_turns(self):
+        """Seconds until backup time begins or ends, or None."""
+        if not self.backup:
+            return None
+        if until := self.backup_until():
+            return until - time.time()
+        zone = zoneinfo.ZoneInfo(self.web['timezone']) if self.web.get('timezone') else None
+        now = datetime.datetime.fromtimestamp(time.time(), zone)
+        starts = (datetime.datetime.combine(now.date() + datetime.timedelta(d), self.backup[0], zone).timestamp() for d in (0, 1))
+        return next(s for s in starts if s > now.timestamp()) - now.timestamp()
+
     def stack(self, name):
+        found = {}  # the first compose file in each folder of that name
         for folder in self.stacks_dirs:
             for file in COMPOSE_FILES:
                 f = folder / name / file
                 if f.is_file():
-                    return Stack(self, name, f, self.defaults | self.raw.get(name, {}))
-        raise Problem(f'no compose file for {name} in {" or ".join(map(str, self.stacks_dirs))}')
+                    found.setdefault(f.parent.resolve(), f)
+        if not found:
+            raise Problem(f'no compose file for {name} in {" or ".join(map(str, self.stacks_dirs))}')
+        if len(found) > 1:  # choosing one could copy the wrong data
+            raise Problem(f'{name} is in several folders: {", ".join(str(f.parent) for f in found.values())}. Rename one of them.')
+        return Stack(self, name, next(iter(found.values())), self.defaults | self.raw.get(name, {}))
 
-    def names(self):
-        out = set()
+    def folders(self):
+        """The folders that hold each app. More than one is a mistake: Dockback can't tell which one is meant."""
+        out = {}
         for folder in self.stacks_dirs:
             if not folder.is_dir():
                 raise Problem(f'The folder {folder} does not exist. Check stacks_dir in the settings file.')
-            out |= {d.name for d in folder.iterdir() if any((d / f).is_file() for f in COMPOSE_FILES)}
-        return sorted(out)
+            for d in folder.iterdir():
+                if any((d / f).is_file() for f in COMPOSE_FILES):
+                    out.setdefault(d.name, {}).setdefault(d.resolve(), d)
+        return {name: list(found.values()) for name, found in sorted(out.items())}
+
+    def names(self):
+        return [name for name, found in self.folders().items() if len(found) == 1]
+
+    def twice(self):
+        return {name: f'It is in several folders: {", ".join(map(str, found))}. Rename one of them.'
+                for name, found in self.folders().items() if len(found) > 1}
 
     def state(self):
         return read_json(self.state_file, {})
@@ -213,7 +265,7 @@ def image_id(ref):
 
 
 FOUND_LOCK = threading.Lock()
-FOUND = {}  # versions of images that don't say theirs, by digest: found in the tags of their registry
+FOUND = {}  # versions of images that don't say theirs, by digest, found in the tags of their registry; or when none was found
 
 
 def exact(tags):
@@ -233,16 +285,22 @@ def digests_of(c):
 
 def learn(cfg, ref, c):
     """Find out the version of an image that doesn't say it, and remember it: after an update its tags are gone."""
-    if own_version(c) or not digests_of(c) or any(d in FOUND for d in digests_of(c)):
+    if own_version(c) or not digests_of(c) or known_version(c):
         return
+    if any(time.time() - FOUND.get(d, 0) < 7 * 86400 for d in digests_of(c)):
+        return  # none was published lately
     found = exact(tags_of(c))
     if found.count('.') < 2:
         with contextlib.suppress(Exception):  # only a detail on the web page
-            found = published_version(ref, digests_of(c)) or found
+            found = published_version(ref, digests_of(c)) or found or int(time.time())
     if found:
         with FOUND_LOCK:
             FOUND.update(dict.fromkeys(digests_of(c), found))
             write_json(cfg.copies / 'versions.json', dict(list(FOUND.items())[-1000:]))
+
+
+def known_version(c):
+    return next((FOUND[d] for d in digests_of(c) if isinstance(FOUND.get(d), str)), '')
 
 
 def version(image):
@@ -274,7 +332,7 @@ def newest_version(cfg, ref, digest):
 
 def version_of(c):
     """The version of an app: what its image says, else a tag with a version, else its tag and date."""
-    return (own_version(c) or next((FOUND[d] for d in digests_of(c) if d in FOUND), '') or exact(tags_of(c))
+    return (own_version(c) or known_version(c) or exact(tags_of(c))
             or f'{next(iter(tags_of(c)), "image")} ({c["Created"][:10]})')
 
 
@@ -500,7 +558,7 @@ class Stack:
     def update(self, again=False, upgrade=None):
         """Update to what the tags point at now, or move one service to its next major version.
 
-        Returns (result, details), result being one of: same, skipped, updated, undone.
+        Returns (result, details), result being one of: same, skipped, held, updated, undone.
         """
         before = self.running()
         refs = self.services()
@@ -543,6 +601,9 @@ class Stack:
             if shutil.disk_usage(self.cfg.copies).free < size + self.cfg.min_free:
                 self.point_back(images)
                 return 'skipped', 'Not enough disk space for a restore point'
+            if self.cfg.backup_until():  # it started during the download
+                self.point_back(images)
+                return 'held', ''
             text = ', '.join((f'{self.name_of(s)} ' if len(self.changes) > 1 else '') + f'{a} → {b}' for s, a, b in self.changes)
             keep_tags = True
             self.swap(stamp, images, new, sorted(before), compose)
@@ -1058,30 +1119,81 @@ def recover(cfg):
     send(cfg, 'alerts', app_embed(st, f'⚡ Update interrupted: {st.title}. Rolled back and running.', ORANGE))
 
 
-def update_and_retry(cfg):
-    """The scheduled run. Others can use dockback while this waits for a registry."""
-    failed, left, tries = False, None, 0
+def waiting_now(cfg):
+    """The updates that wait for backup time to end: apps (none named means all) and the process, or None."""
+    try:
+        with open(cfg.copies / '.waiting') as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return json.loads(f.read() or '{}')
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def wait_for_backup(cfg, apps):
+    """Returns the settings, which can change meanwhile. The file is locked while this waits, so it can't be left behind."""
+    if not cfg.backup_until():
+        return cfg
+    log('waiting for backup time to end')
+    with open(cfg.copies / '.waiting', 'a+') as f:
+        mine = False
+        while until := cfg.backup_until():
+            if not mine:
+                with contextlib.suppress(BlockingIOError):
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    f.truncate(0)
+                    f.write(json.dumps({'apps': apps, 'pid': os.getpid()}))
+                    f.flush()
+                    mine = True
+            time.sleep(min(60, max(1, until - time.time())))
+            with contextlib.suppress(Exception):  # a mistake in the settings: go on with the last good ones
+                cfg = Config(cfg.path)
+    return cfg
+
+
+def run_updates(cfg, names, again=False, upgrade=None, retry=False):
+    """Update, and go on with what had to wait: for backup time to end, or with 'retry' for a registry. Others can use
+    dockback meanwhile."""
+    failed, said, only, tries = False, False, None, 0
+    words = ' '.join(['upgrade' if upgrade else 'update', *names, *([upgrade] if upgrade else [])])
     while True:
+        cfg = wait_for_backup(cfg, only or names)
+        left, held, ran = only, [], False
         try:
-            with lock(cfg, 'update'):
-                last = tries == len(RETRY_MINUTES)
-                code, left = cmd_update(cfg, [], only=left, last=last)
-                failed = failed or bool(code)
+            with lock(cfg, words):
+                code, left, held, spoke = cmd_update(cfg, names, again, upgrade, only, not retry or tries == len(RETRY_MINUTES), said)
+                failed, said, ran = failed or bool(code), said or spoke, True
         except Busy:
+            if not retry and only is None:
+                raise
             log('busy with something else')
-        if left == [] or cfg.journal.exists() or tries == len(RETRY_MINUTES):
+            if not retry:
+                time.sleep(60)
+                continue
+        if ran and cfg.journal.exists():
+            return int(failed)
+        if held:
+            only = held + (left if retry else [])
+            continue
+        if left == [] or not retry or tries == len(RETRY_MINUTES):
             return int(failed or left is None)
+        only = left
         log(f'trying {"again" if left is None else ", ".join(left) + " again"} in {RETRY_MINUTES[tries]} minutes')
         time.sleep(RETRY_MINUTES[tries] * 60)
         tries += 1
 
 
-def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True):
-    """Returns the exit code and the apps that could not be checked. 'only' is what is left to do of a scheduled run, and
-    'last' says that they will not be tried again."""
+def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said=False):
+    """Returns the exit code, the apps that could not be checked, those held back by backup time, and whether a result was
+    sent. 'only' is what is left to do of an earlier round, 'last' says that nothing is tried again, and 'said' that an
+    earlier round sent a result."""
     recover(cfg)
     paused = [] if names else cfg.paused()
-    done, skipped, waiting, alerts, stacks, left, checked = [], [], [], [], [], [], []
+    done, skipped, waiting, alerts, stacks, left, held, checked = [], [], [], [], [], [], [], []
+    for name, why in ({} if names else cfg.twice()).items():
+        log(f'{name}: skipped. {why}')
     for name in names or cfg.names():
         if only is not None and name not in only:
             continue
@@ -1096,7 +1208,11 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True):
                 log(f'{name}: paused')
                 continue
             stacks.append(st)
-            result, text = st.update(again, upgrade)
+            result, text = ('held', '') if cfg.backup_until() else st.update(again, upgrade)
+            if result == 'held':
+                log(f'{name}: waits for backup time to end')
+                held.append(stacks.pop().name)
+                continue
         except Unreachable as e:
             if not cfg.journal.exists():
                 log(f'{name}: not checked: {e}')
@@ -1142,7 +1258,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True):
         write_json(cfg.state_file, cfg.state() | {'last_run': int(time.time())})
     if done:
         send(cfg, 'updates', updated_embed(done))
-    elif not names and not alerts and not left:
+    elif not (names or alerts or left or held or said):
         send(cfg, 'updates', embed('✅ All apps up to date ✅', GREEN))
     late = seen(cfg, checked, left)
     if left and not names and last and (soon := [n for n in left if n not in late]):
@@ -1153,7 +1269,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True):
     if waiting:
         send(cfg, 'updates', waiting_embed(waiting, cfg.web.get('url')), mention=True)
     send(cfg, 'alerts', *alerts)
-    return int(bool(alerts or left and names)), left
+    return int(bool(alerts or left and names)), left, held, bool(done or alerts)
 
 
 def cmd_undo(cfg, names, yes):
@@ -1181,6 +1297,8 @@ def cmd_undo(cfg, names, yes):
 
 
 def cmd_check(cfg, names):
+    for name, why in ({} if names else cfg.twice()).items():
+        print(f'{name}: PROBLEM: {why}')
     for name in names or cfg.names():
         try:
             st = cfg.stack(name)
@@ -1246,16 +1364,15 @@ def main(argv):
         write_json(cfg.paused_file, sorted(paused))
         cfg.record(name, 'paused' if cmd == 'pause' else 'resumed', '')
         write_status(cfg)
-    elif cmd == 'update' and retry and not names:
-        return update_and_retry(cfg)
-    elif cmd in ('update', 'undo', 'recover', 'look') or cmd == 'upgrade' and len(names) == 2:
+    elif cmd == 'update' or cmd == 'upgrade' and len(names) == 2:
+        if not retry and (until := cfg.backup_until()):
+            zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
+            raise Problem(f'It is backup time. New updates can start at {datetime.datetime.fromtimestamp(until, zone):%H:%M}.')
+        return run_updates(cfg, names, again, retry=retry and not names) if cmd == 'update' else run_updates(cfg, names[:1], upgrade=names[1])
+    elif cmd in ('undo', 'recover', 'look'):
         with lock(cfg, ' '.join([cmd, *names])):
             if cmd == 'look':
                 look(cfg, names)
-            elif cmd == 'update':
-                return cmd_update(cfg, names, again)[0]
-            elif cmd == 'upgrade':
-                return cmd_update(cfg, names[:1], upgrade=names[1])[0]
             elif cmd == 'recover':
                 try:
                     recover(cfg)

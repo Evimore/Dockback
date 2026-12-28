@@ -75,17 +75,17 @@ nav{display:flex;align-items:center}nav a,nav button{padding:.55rem .7rem;border
 nav a:hover,nav button:hover,nav a[aria-current]{background:#ffffff1f;color:#fff}
 main{max-width:66rem;margin:auto;padding:1.5rem 1rem 4rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1.1rem;box-shadow:var(--shade)}
-.hero{display:grid;grid-template:"ring text act" auto "ring list act" auto/auto 1fr auto;gap:.8rem 1.8rem;align-items:center;padding:1.6rem;border:0;border-radius:1.5rem;color:#fff;
-background:radial-gradient(120% 160% at 0 0,#1a6c86 0,#0d3b4c 60%,#0a2f3d 100%);--soft:#b5d0d8;--line:#ffffff2e;--sea:#fff}
-.hero .text{grid-area:text;align-self:end;min-width:0}.hero a{color:inherit}.hero .row{grid-area:act;flex-direction:column;align-items:stretch}.hero .row button{width:100%;justify-content:center}.hero button{background:#ffffff1a;color:#fff;border-color:#ffffff40}
+.hero{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;align-items:center;padding:1.2rem 1.4rem;border:0;border-radius:1.5rem;color:#fff;
+background:radial-gradient(120% 160% at 0 0,#1a6c86 0,#0d3b4c 60%,#0a2f3d 100%);--soft:#b5d0d8;--sea:#fff}
+.hero a{color:inherit}.hero .act{display:grid;gap:.6rem;justify-items:end;flex:1 1 20rem;text-align:right}.hero button{background:#ffffff1a;color:#fff;border-color:#ffffff40;padding:.5rem .95rem}
 .hero button:hover{background:#ffffff2e;border-color:#ffffff80}.hero .main{background:var(--rust);border-color:var(--rust);color:#241003}.hero .main:hover{background:#f48746;border-color:#f48746;filter:none}
-.ring{grid-area:ring;position:relative;width:128px;height:128px;flex:none}.ring svg{width:100%;height:100%;transform:rotate(-90deg);display:block}.ring circle{fill:none;stroke-width:9;stroke:#ffffff24}
-.ring .r-go{stroke:#4fc98a}.ring .r-warn{stroke:#ff9a4d}.ring .r-up{stroke:#b49bff}.ring .r-bad{stroke:#ff7a70}.ring circle+circle{animation:draw .9s ease-out both}
+.ring{position:relative;width:104px;height:104px;flex:none}.ring svg{width:100%;height:100%;transform:rotate(-90deg);display:block}.ring circle{fill:none;stroke-width:11;stroke:#ffffff24}
+.ring .r-go{stroke:#4fc98a}.ring .r-warn{stroke:#ff9a4d}.ring .r-up{stroke:#b49bff}.ring .r-bad{stroke:#ff7a70}.ring .r-rest{stroke:#6f929d}.ring circle+circle{animation:draw .9s ease-out both}
 .still .ring circle{animation:none}@keyframes draw{from{stroke-dasharray:0 100}}
-.ring p{position:absolute;inset:0;margin:0;display:grid;place-content:center;text-align:center;font-size:.78rem;line-height:1.2;color:var(--soft)}.ring b{display:block;font-size:2.3rem;line-height:1;letter-spacing:-.04em;color:#fff}
-.legend{grid-area:list;align-self:start;display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0;list-style:none}.legend li{display:flex;align-items:center;gap:.45rem;font-size:.9rem;font-weight:600;background:#ffffff17;border-radius:2rem;padding:.25rem .8rem}
-.legend li::before{content:"";width:.6rem;height:.6rem;border-radius:50%;background:#4fc98a}.legend .r-warn::before{background:#ff9a4d}.legend .r-up::before{background:#b49bff}.legend .r-bad::before{background:#ff7a70}
-.legend a{text-decoration:none}.legend a:hover{text-decoration:underline}.legend li:has([aria-current]){background:#ffffff45}
+.ring p{position:absolute;inset:0;margin:0;display:grid;place-content:center;font-size:2rem;font-weight:700;line-height:1;color:#4fc98a}.ring .c-warn{color:#ff9a4d}.ring .c-up{color:#b49bff}.ring .c-bad{color:#ff7a70}
+.legend{display:grid;gap:.1rem;margin:0;padding:0;list-style:none}.legend a{display:grid;grid-template-columns:.7rem 1.9rem auto;gap:.55rem;align-items:center;padding:.2rem .6rem .2rem .3rem;border-radius:.5rem;text-decoration:none}
+.legend b{text-align:right;font-size:1.15rem;line-height:1.4;font-variant-numeric:tabular-nums}.legend a::before{content:"";width:.7rem;height:.7rem;border-radius:50%;background:#6f929d}.legend .r-go a::before{background:#4fc98a}.legend .r-warn a::before{background:#ff9a4d}
+.legend .r-up a::before{background:#b49bff}.legend .r-bad a::before{background:#ff7a70}.legend a:hover,.legend [aria-current]{background:#ffffff1f}
 .app{position:relative;gap:.85rem;align-items:center}.app>div:not(.pic,.badges){min-width:0;flex:1}.app strong a{color:inherit;text-decoration:none}
 .app strong a::after{content:"";position:absolute;inset:0;border-radius:1.1rem}.app strong a:focus-visible{outline:0}.app strong a:focus-visible::after{outline:3px solid var(--rust);outline-offset:2px}
 .badges{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;flex:none}.app .badges{flex-direction:column;align-items:flex-end}.pill.up{background:var(--up-bg);color:var(--up)}
@@ -109,7 +109,8 @@ form{margin:0}button,.button{font:inherit;font-weight:600;border-radius:.65rem;p
 background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 button:hover,.button:hover{border-color:var(--sea)}.main{background:var(--sea);border-color:var(--sea);color:var(--sea-ink)}
 .main:hover{filter:brightness(1.12)}.danger{background:var(--bad);border-color:var(--bad);color:var(--card)}
-button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--rust);outline-offset:2px}
+button:disabled,[aria-disabled]{opacity:.5;cursor:default}button[aria-disabled]:hover,.hero .main[aria-disabled]:hover{filter:none}
+code{font:.9em/1.6 ui-monospace,Menlo,Consolas,monospace;background:var(--tint);border-radius:.4rem;padding:.12rem .4rem;overflow-wrap:anywhere}:focus-visible{outline:3px solid var(--rust);outline-offset:2px}
 .apps{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr));padding:0;margin:0;list-style:none}
 .app{display:flex;color:inherit;text-decoration:none;padding:.85rem 1rem;height:100%}.app{transition:border-color .15s}.app:hover{border-color:var(--sea)}
 .app strong,.app .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -123,7 +124,7 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
 .list>li:first-child{border-top:0;padding-top:0}.list>li:last-child{padding-bottom:0}.list>li>div{min-width:0;flex:1 1 14rem;overflow-wrap:anywhere}
 .head{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin:.6rem 0 1.3rem}.head .pic{width:60px;height:60px;font-size:1.6rem}.head .pic img{width:44px;height:44px}
 .head>div:nth-child(2){flex:1 1 12rem;min-width:0}
-.bar{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:2rem 0 .7rem}.bar h2{margin:0}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:2rem 0 .7rem}.bar h2{margin:0}.bar h2+a{margin-right:auto}
 input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:.65rem;padding:.6rem .85rem;min-height:44px;width:100%}
 textarea{min-height:5rem;resize:vertical}.bar input{max-width:13rem}label{display:block;font-weight:600;margin:1rem 0 .35rem}
 details{margin-top:.8rem}summary{cursor:pointer;font-weight:600;padding:.4rem 0}
@@ -132,8 +133,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.82rem/1.5 ui-monospace,Men
 @keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}.ring circle+circle{animation:none}.app{transition:none}}
 .gate{max-width:25rem;margin:8vh auto 0}.gate .card{padding:1.6rem}.gate svg{width:56px;height:56px;margin-bottom:1rem}.gate button{width:100%;justify-content:center;margin-top:1.1rem}
 .ask{max-width:38rem;margin:auto;padding:1.5rem}.ask p{margin-top:.6rem}.ask ul{padding-left:1.2rem}.ask li{margin:.4rem 0}
-[hidden]{display:none!important}@media(max-width:46rem){.hero{grid-template:"ring text" auto "list list" auto "act act" auto/auto 1fr;gap:1.1rem;padding:1.2rem}.hero .text{align-self:center}}
-@media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.hero h1{font-size:1.35rem}.ring{width:104px;height:104px}.ring b{font-size:1.9rem}.event.dated{flex-wrap:wrap!important}.event.dated time{flex:1 0 100%;padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}}
+[hidden]{display:none!important}@media(max-width:46rem){.hero{padding:1.1rem;gap:1rem 1.2rem}.hero .act{flex:1 0 100%;justify-items:start;text-align:left}}
+@media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.ring{width:84px;height:84px}.hero{gap:.9rem .8rem}.legend{flex:1}.event.dated{flex-wrap:wrap!important}.event.dated time{flex:1 0 100%}.event.dated:has(.pic) time{padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}}
 '''
 
 SCRIPT = '''
@@ -237,6 +238,9 @@ const follow = async () => {
   } catch { /* the page may be restarting: try again */ }
   setTimeout(follow, 2000);
 };
+// The page changes by itself when backup time begins or ends.
+const turn = document.querySelector('[data-turn]')?.dataset.turn;
+if (turn) { const again = () => typing() ? setTimeout(again, 60000) : location.reload(); setTimeout(again, turn * 1000 + 2000); }
 find(); pictures(); fade(); upload(); tips(); cut(); document.fonts?.ready.then(cut); setTimeout(follow, 1500);
 '''
 
@@ -346,7 +350,7 @@ class Login:
 
 class Job:
     def __init__(self, conf, cfg):
-        self.conf, self.log, self.proc, self.args, self.started, self.ended = conf, cfg.copies / 'web-job.log', None, [], 0, None
+        self.conf, self.cfg, self.log, self.proc, self.args, self.started, self.ended = conf, cfg, cfg.copies / 'web-job.log', None, [], 0, None
         self.lock = threading.Lock()
 
     def start(self, *args):
@@ -354,7 +358,8 @@ class Job:
             if self.running():
                 return False
             self.started = int(time.time())
-            with open(self.log, 'w') as f:
+            self.log.write_text('')
+            with open(self.log, 'a') as f:  # an update that waits for backup time to end can still write to it
                 self.proc = subprocess.Popen([sys.executable, TOOL, '--config', self.conf, '--yes', *args], stdout=f,
                                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
             self.args, self.ended = [a for a in args if not a.startswith('--')], None
@@ -362,7 +367,9 @@ class Job:
 
     def running(self):
         if self.proc and self.proc.poll() is None:
-            return True
+            # one that waits for backup time to end leaves room for others
+            waits = core.waiting_now(self.cfg)
+            return not waits or waits.get('pid') != self.proc.pid
         if self.proc and not self.ended:
             self.ended = time.time()
         return False
@@ -430,12 +437,11 @@ def about_upgrade(m, label):
 
 def not_managed(cfg):
     """Running containers that Dockback can't update, and why."""
-    managed = {cfg.stack(n).project for n in cfg.names()}
-    out = {}
+    managed, out = {cfg.stack(n).project for n in cfg.names()}, cfg.twice()
     for c in docker_json('inspect', *core.run('docker', 'ps', '-q').split() or ['']):
         labels = c['Config'].get('Labels') or {}
         project, folder = labels.get('com.docker.compose.project'), labels.get('com.docker.compose.project.working_dir', '')
-        if project in managed or labels.get('com.docker.compose.oneoff') == 'True':
+        if project in managed or project in out or labels.get('com.docker.compose.oneoff') == 'True':
             continue
         if not project:
             out[c['Name'].lstrip('/')] = 'Started without Compose'
@@ -443,7 +449,8 @@ def not_managed(cfg):
             name = pathlib.Path(folder).name
             out[project] = f'Runs as "{project}", but its folder is "{name}". Set project = "{project}" for it in the settings file.'
         else:
-            out[project] = f'Its folder {folder} is not in stacks_dir' if folder else 'Its folder is not in stacks_dir'
+            above = str(pathlib.Path(folder).parent)
+            out[project] = f'To manage it, add {above} to stacks_dir in the settings file.' if folder and above != '/' else 'Its folder is not in stacks_dir.'
     return sorted(out.items())
 
 
@@ -560,6 +567,7 @@ def next_run():
     return int(p.stdout.strip()[1:]) if p.stdout.startswith('@') else None
 
 
+STARTS_UPDATE = 'update-all', 'update', 'again', 'upgrade'
 RESULTS = {'updated': ('Updated', 'go'), 'undone': ('Update failed', 'bad'), 'error': ('Error', 'bad'), 'skipped': ('Skipped', ''),
            'went back': ('Rolled back', 'warn'), 'paused': ('Paused', ''), 'resumed': ('Resumed', '')}
 
@@ -571,6 +579,8 @@ class Page:
         self.cfg, self.job, self.csrf, self.done = cfg, job, csrf, saved
         self.zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
         self.busy = core.running_now(cfg) or (' '.join(job.args) if job.running() else None)
+        self.until = cfg.backup_until()
+        self.looked = core.read_json(cfg.new_file, {}).get('time')
 
     def apps(self):
         """All apps, with the one that is being worked on marked as such: its containers say little halfway through."""
@@ -580,9 +590,9 @@ class Page:
             word = {'undo': 'Rolling back', 'recover': 'Rolling back', 'upgrade': 'Upgrading'}.get(self.busy.split(' ')[0], 'Updating')
             for a in apps:
                 if a['name'] == now:
-                    a['word'], a['kind'] = word, 'warn'
+                    a |= {'word': word, 'kind': 'warn', 'updates': [], 'upgrades': []}
                     for p in a['parts']:
-                        p['word'], p['kind'] = word, 'warn'
+                        p |= {'word': word, 'kind': 'warn', 'update': '', 'upgrade': '', 'ours': False}
         return apps
 
     def title(self, name):
@@ -602,7 +612,13 @@ class Page:
     def copy_time(self, stamp):
         return self.when(datetime.datetime.strptime(stamp, '%Y-%m-%d_%H%M%S').timestamp())
 
+    def clock(self, t):
+        return f'{datetime.datetime.fromtimestamp(t, self.zone):%H:%M}'
+
     def button(self, text, action, style='', **values):
+        if self.until and action in STARTS_UPDATE:  # not "disabled": it has to say why, also to a tap or the keyboard
+            return (f'<button type="button" class="{style} tip" aria-disabled="true">{e(text)}'
+                    f'<span class="hide">: Backup time. Updates can start at {self.clock(self.until)}.</span></button>')
         fields = ''.join(f'<input type="hidden" name="{k}" value="{e(v)}">' for k, v in values.items())
         return (f'<form method="post" action="/do/{action}"><input type="hidden" name="csrf" value="{self.csrf}">{fields}'
                 f'<button class="{style}" {"disabled" if self.busy else ""}>{e(text)}</button></form>')
@@ -622,7 +638,8 @@ class Page:
 
     def step(self, log):
         m = re.match(r'\S+ (\S+): (saving data|starting new version|rolling back)', log.splitlines()[-1] if log else '')
-        return f'{self.title(m[1])}: {m[2]}. ' if m else ''
+        name = f'{self.title(m[1])}: ' if m and self.busy == 'update' else ''  # otherwise it is in the headline
+        return f'{name}{m[2] if name else m[2].capitalize()}. ' if m else ''
 
     def outcome(self):
         """What the last action came to: headline, details, and whether it went well."""
@@ -643,13 +660,15 @@ class Page:
         rows = [h for h in self.cfg.history(limit=200) if h['time'] >= self.job.started and h['result'] in ('updated', 'undone', 'error', 'skipped')]
         if name and rows:
             h = rows[0]
-            head = {'updated': f'{name} updated', 'undone': f'Update failed: {name}. Rolled back and running.',
+            head = {'updated': f'{name} updated', 'undone': f'Update failed: {name}',
                     'skipped': f'Update skipped: {name}'}.get(h['result'], f'Update failed: {name}')
             return head, self.what(h), h['result'] == 'updated'
         if rows:
             n = [h['result'] for h in rows]
             counts = (n.count('updated'), 'updated'), (n.count('undone') + n.count('error'), 'failed'), (n.count('skipped'), 'skipped')
-            return ', '.join(f'{c} {w}' for c, w in counts if c), '', good
+            which = {w: ', '.join(self.title(h['stack']) for h in reversed(rows) if h['result'] in r)
+                     for w, r in (('Failed', ('undone', 'error')), ('Skipped', ('skipped',)))}
+            return ', '.join(f'{c} {w}' for c, w in counts if c), '. '.join(f'{w}: {names}' for w, names in which.items() if names), good
         missed = len(core.read_json(self.cfg.new_file, {}).get('unknown', []))
         if good and missed and not name:
             return f'{missed} app{"s" * (missed != 1)} not checked', 'The registry limit was reached or it did not answer.', False
@@ -671,6 +690,12 @@ class Page:
                 out = (f'<div class="note {"go" if good else "bad"}" role="status"{" data-fade" if good else ""}><strong>{e(head)}</strong>'
                        f'<p class="small">{e(text)}</p>{self.details(self.job.text())}<form class="close" method="post" action="/do/dismiss">'
                        f'<input type="hidden" name="csrf" value="{self.csrf}"><button aria-label="Dismiss">×</button></form></div>')
+        waits = core.waiting_now(self.cfg)
+        if waits and self.until:
+            names = [self.title(n) for n in waits.get('apps') or []]
+            head = f'{len(names)} update{"s" * (len(names) != 1)} waiting' if names else 'Auto-update waiting'
+            out += (f'<div class="note" role="status"><strong>{head}</strong><p class="small">{e(", ".join(names) + ". " if names else "")}'
+                    f'Continues at {self.clock(self.until)}, after backup time.</p></div>')
         if self.done:
             out += '<div class="note go" role="status" data-fade><strong>Saved</strong></div>'
         return out
@@ -685,12 +710,19 @@ class Page:
 
     def badges(self, app):
         """How an app is doing, and how many of its services have something new. "Up to date" is only said when nothing waits."""
-        waits = ''
-        for names, word, kind in (app['updates'], 'update', 'warn'), (app['upgrades'], 'upgrade', 'up'):
+        waits, word = '', app['word']
+        about = {'Update failed': app['last'] and self.what(app['last']), 'Paused': 'Auto-updates skip this app.',
+                 'Rolled back': 'Auto-updates skip this version.', 'Stopped': 'Only running apps are updated.',
+                 'Not checked': 'The registry limit was reached or it did not answer. Retries every hour.' if self.looked else ''}.get(word)
+        if word in ('Unhealthy', 'Restarting'):
+            about = '\n'.join(p['name'] for p in app['parts'] if p['kind'] == 'bad')
+        state = self.badge(word, about, app['kind']) if about else self.pill(app)
+        # a failed update is said once, not as an update that waits too
+        for names, what, kind in ([] if word == 'Update failed' else app['updates'], 'update', 'warn'), (app['upgrades'], 'upgrade', 'up'):
             if names:
-                waits += self.badge(f'{len(names)} {word}{"s" * (len(names) != 1)}', '\n'.join(names), kind)
+                waits += self.badge(f'{len(names)} {what}{"s" * (len(names) != 1)}', '\n'.join(names), kind)
         quiet = waits and app['word'] in ('Up to date', 'Update available', 'Upgrade available')
-        return f'<div class="badges">{"" if quiet else self.pill(app)}{waits}</div>'
+        return f'<div class="badges">{"" if quiet else state}{waits}</div>'
 
     @staticmethod
     def pill(x):
@@ -712,18 +744,17 @@ class Page:
         return f'<div class="pic{color}" aria-hidden="true">{img}</div>'
 
     @staticmethod
-    def ring(sizes, ready, total):
-        """How many apps have something waiting, as a ring. Dash lengths are in percent of the circle."""
-        at, arcs, all_ = 0, '', max(sum(n for _, n in sizes), total, 1)  # the rest, such as stopped apps, stays gray
+    def ring(sizes):
+        """The numbers beside it as a ring, with a sign for the most important one. Dash lengths are in percent of the circle."""
+        at, arcs, total = 0, '', sum(n for _, n in sizes)
         for kind, n in sizes:
-            if n:
-                size = 100 * n / all_
-                gap = 0 if n == all_ else min(2, size / 2)
-                arcs += f'<circle class="r-{kind}" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="{size - gap:.2f} 100" stroke-dashoffset="{-at:.2f}"/>'
-                at += size
-        quiet = all(kind == 'go' or not n for kind, n in sizes)
-        text = '<b>✓</b>' if quiet else f'<b>{ready}</b>to update'
-        return f'<div class="ring" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/>{arcs}</svg><p>{text}</p></div>'
+            size = 100 * n / total
+            gap = 0 if n == total else min(2, size / 2)
+            arcs += f'<circle class="r-{kind}" cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="{size - gap:.2f} 100" stroke-dashoffset="{-at:.2f}"/>'
+            at += size
+        kinds = [kind for kind, _ in sizes]
+        kind, sign = next(((k, s) for k, s in (('bad', '!'), ('warn', '↑'), ('up', '↑'), ('go', '✓')) if k in kinds), ('rest', ''))
+        return f'<div class="ring" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="43"/>{arcs}</svg><p class="c-{kind}">{sign}</p></div>'
 
     def what(self, h):
         text = h['text'].removeprefix(h['stack'] + ' ') if h['text'].count(' → ') < 2 else h['text']
@@ -755,56 +786,48 @@ class Page:
         return out
 
     def home(self, show=''):
-        apps, new = self.apps(), core.read_json(self.cfg.new_file, {})
+        apps = self.apps()
         ready, failed = ([a for a in apps if a['word'] == w] for w in ('Update available', 'Update failed'))
         sick = [a for a in apps if a['kind'] == 'bad' and a['word'] != 'Update failed']
-        looked, coming = new.get('time'), next_run()
-        missed = [a['title'] for a in apps if a['name'] in new.get('unknown', [])]
-        kinds = {'updates': ('warn', [a for a in apps if a['updates'] and a not in failed]), 'upgrades': ('up', [a for a in apps if a['upgrades']]),
-                 'problems': ('bad', sick + failed), 'current': ('go', [a for a in apps if a['word'] == 'Up to date'])}
-        if not apps:
-            head, sub = 'No apps found', (f'There is no compose file in the folders of {" or ".join(map(str, self.cfg.stacks_dirs))}. '
-                                          'Set stacks_dir in the settings file to the folder that holds one folder for each app.')
-        elif sick:
-            head = f'{sick[0]["title"]} is {sick[0]["word"].lower()}' if len(sick) == 1 else f'{len(sick)} apps are unhealthy'
-            sub = f'Updates skip {"it until it recovers" if len(sick) == 1 else "them until they recover"}.'
-        elif ready:
-            head, sub = f'{len(ready)} app{"s have" if len(ready) != 1 else " has"} updates', ''
-        elif failed:
-            head, sub = f'Update failed: {failed[0]["title"]}' if len(failed) == 1 else f'{len(failed)} updates failed', 'Rolled back to the previous version.'
-        elif looked and (missed or kinds['updates'][1]):
-            head, sub = 'No new updates', ''
-        elif looked:
-            head, sub = 'All apps up to date', ''
-        else:
-            head, sub = 'Check for updates to get started', ''
+        looked, coming = self.looked, next_run()
+        coming = coming and (self.cfg.backup_until(coming) or coming)
+        # every app is in at least one line, and the ring has the same numbers
+        lines = {'updates': ('warn', 'update{s} available', [a for a in apps if a['updates'] and a not in failed]),
+                 'upgrades': ('up', 'upgrade{s} available', [a for a in apps if a['upgrades']]), 'problems': ('bad', 'problem{s}', sick + failed),
+                 'current': ('go', 'up to date', [a for a in apps if a['word'] == 'Up to date'])}
+        rest = [a for a in apps if not any(a in found for _, _, found in lines.values())]
+        for word in sorted({a['word'] for a in rest}):
+            lines[word.lower().replace(' ', '-')] = 'rest', word.lower(), [a for a in rest if a['word'] == word]
+        lines = {k: v for k, v in lines.items() if v[2]}
         times = ' · '.join(([f'Checked {self.when(looked, inside=True)}'] if looked else []) +
                            [f'<a href="/settings">{f"Auto-update {self.when(coming, inside=True)}" if coming else "Auto-updates off"}</a>'] +
+                           ([f'Backup time until {self.clock(self.until)}'] if self.until else []) +
                            ([] if self.cfg.notify.get('alerts_file') else ['<a href="/settings">Notifications off</a>']))
         buttons = ''
         if ready:
-            buttons = (self.button(f'Update all ({len(ready)})', 'update-all', 'main') if len(ready) > 1 else
+            buttons = (self.button('Update all', 'update-all', 'main') if len(ready) > 1 else
                        self.button(f'Update {ready[0]["title"]}', 'update', 'main', name=ready[0]['name']))
-        shown = kinds[show][1] if show in kinds else apps
+        shown = lines[show][2] if show in lines else apps
         cards = ''.join(
             f'<li><div class="card app">{self.picture(a)}<div><strong><a href="/app/{q(a["name"])}">{e(a["title"])}</a></strong>'
             f'<span class="small soft version">{e(a["version"])}</span></div>{self.badges(a)}</div></li>' for a in shown)
         recent = self.history_rows(self.cfg.history(limit=5))
-        sub = f'<p>{e(sub)}</p>' if sub else ''
-        sizes = {k: (kind, len(found)) for k, (kind, found) in kinds.items()}
-        words = {'updates': 'with updates', 'upgrades': 'with upgrades', 'problems': 'with problems', 'current': 'up to date'}
-        legend = ''.join(f'<li class="r-{kind}"><a href="/?show={k}#apps"{" aria-current=true" if k == show else ""}>{n} {words[k]}</a></li>'
-                         for k, (kind, n) in sizes.items() if n)
-        title = f'Apps {words[show]}' if show in kinds else 'Apps'
-        everything = '<a href="/#apps">Show all</a>' if show in kinds else ''
-        return 'Apps', (
-            f'{self.notices()}<section class="card hero">{self.ring(sizes.values(), len(ready), len(apps))}<div class="text"><h1>{e(head)}</h1>{sub}<p class="small soft">{times}</p>'
-            + (f'<details><summary class="small">{len(missed)} app{"s" * (len(missed) != 1)} not checked</summary><p class="small soft">'
-               f'{e(", ".join(missed))}. The registry limit was reached or it did not answer. Retries every hour.</p></details>' if missed else '') + '</div>'
-            f'<ul class="legend">{legend}</ul><div class="row">{buttons}{self.button("Check for updates", "look", "" if ready else "main") if apps else ""}</div></section>'
-            f'<div class="bar" id="apps"><h2>{title}</h2>{everything}<input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
-            f'<ul class="apps">{cards}</ul><p id="none" class="soft"{" hidden" if shown or not apps else ""}>No matches</p>'
-            '<h2>Recent activity</h2><div class="card">' + (f'<ul class="list">{recent}</ul>' if recent else '<p class="soft">No activity yet</p>') + '</div>')
+        legend = ''.join(f'<li class="r-{kind}"><a href="/?show={k}#apps"{" aria-current=true" if k == show else ""}><b>{len(found)}</b>{text.format(s="s" * (len(found) != 1))}</a></li>'
+                         for k, (kind, text, found) in lines.items())
+        everything = '<a href="/#apps">Show all</a>' if show in lines else ''
+        why = '<p class="small soft">The registry limit was reached or it did not answer. Retries every hour.</p><br>' if show == 'not-checked' and looked else ''
+        check = self.button('Check for updates', 'look', '' if ready or looked else 'main')
+        top = (f'{self.ring([(kind, len(found)) for kind, _, found in lines.values()])}<ul class="legend">{legend}</ul>'
+               f'<div class="act"><div class="row">{buttons}{check}</div><p class="small soft">{times}</p></div>') if apps else (
+            f'<div><strong>No apps found</strong><p>There is no compose file in the folders of {e(" or ".join(map(str, self.cfg.stacks_dirs)))}. '
+            'Set stacks_dir in the settings file to the folder that holds one folder for each app.</p></div>')
+        top = f'{self.notices()}<h1 class="hide">Dockback</h1><section class="card hero" aria-label="Summary">{top}</section>'
+        if not apps:
+            return 'Dockback', top
+        return 'Dockback', (f'{top}'
+            f'<div class="bar" id="apps"><h2>Apps</h2>{everything}<input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
+            f'{why}<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>'
+            + ('' if show in lines or not recent else f'<h2>Recent activity</h2><div class="card"><ul class="list">{recent}</ul></div>'))
 
     def app(self, name, wrong='', typed=None):
         """'typed' is what was filled in when it could not be saved."""
@@ -828,10 +851,9 @@ class Page:
         site = f'<a href="{e(a["link"])}" rel="noopener" target="_blank">Open app ↗</a>' if a['link'].startswith('http') else ''
         if a['parts'] and a['parts'][0]['notes']:
             site += f'<a href="{e(a["parts"][0]["notes"])}" rel="noopener" target="_blank">Release notes ↗</a>'
-        pause = '<p class="small soft">Auto-updates skip this app.</p>' if a['paused'] else ''
         return a['title'], (
             f'{self.notices()}<a href="/" class="small">← Apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1><div class="links">{site}</div></div>'
-            f'{self.badges(a)}</div><div class="row">{actions}</div>{pause}'
+            f'{self.badges(a)}</div><div class="row">{actions}</div>'
             f'<h2>Services</h2><div class="card"><ul class="list">{parts or "<li>No containers</li>"}</ul></div>'
             '<h2>Restore points</h2><div class="card">' + (f'<ul class="list">{copies}</ul>' if copies else
                 '<p class="soft">None yet. One is saved before every update.</p>') + '</div>'
@@ -856,7 +878,8 @@ class Page:
         text = f'Restores <strong>{e(self.saved(st, stamp))}</strong> and its data from <strong>{self.copy_time(stamp)}</strong>.'
         return self.question(f'Roll back {st.title}?', text, [
             '<strong>Newer changes are replaced.</strong> The current state is saved first, so you can reverse this.',
-            f'{e(st.title)} is offline until it finishes.'],
+            f'{e(st.title)} is offline until it finishes.',
+            *([f'It is backup time until {self.clock(self.until)}. A backup made while this runs can miss {e(st.title)}.'] if self.until else [])],
             self.button('Roll back', 'back', 'danger', name=name, copy=stamp), f'/app/{q(name)}')
 
     def upgrade(self, name, service):
@@ -903,9 +926,9 @@ class Page:
         folders = '\n'.join(o['exclude'])
         return ('<div class="set">' + self.form('save-app', '<div class="two">'
             + self.entry('title', 'Name', o['title'], placeholder=st.name, maxlength=80)
-            + self.entry('timeout', 'Minutes to become healthy', f'{o["timeout"] / 60:g}', kind='number', min=1, max=120, step='any', required='')
-            + self.entry('link', 'Address', o['link'], kind='url', placeholder='https://', maxlength=300)
-            + '</div><label for="file">Icon</label><div class="file">' + self.picture({'name': st.name, 'title': st.title, 'icon': o['icon']})
+            + self.entry('timeout', 'Minutes to become healthy', f'{o["timeout"] / 60:g}', kind='number', min=1, max=120, step='any', required='', hint='After that, an update is rolled back.')
+            + '</div>' + self.entry('link', 'Address', o['link'], kind='url', placeholder='https://', maxlength=300)
+            + '<label for="file">Icon</label><div class="file">' + self.picture({'name': st.name, 'title': st.title, 'icon': o['icon']})
             + '<input id="file" type="file" accept="image/*" aria-describedby="file-h"></div><input type="hidden" name="picture" id="picture">'
             '<p class="hint" id="file-h">Choose a picture, or paste the address of one below.</p>'
             + self.entry('icon', 'Icon address', '' if o['icon'].startswith('/icon/') else o['icon'], kind='url', placeholder='https://', maxlength=300,
@@ -933,7 +956,10 @@ class Page:
                 + self.entry('timeout', 'Minutes to become healthy', f'{self.cfg.defaults["timeout"] / 60:g}', kind='number', min=1, max=120,
                              step='any', required='', hint='After that, an update is rolled back.')
                 + self.entry('free', 'Free disk space to keep (GB)', f'{self.cfg.min_free / 10**9:g}', kind='number', min=1, max=100000, step='any', required='')
-                + self.entry('timezone', 'Time zone', zone, placeholder='Same as the server', hint='Such as Europe/London.') + '</div>')
+                + self.entry('timezone', 'Time zone', zone, placeholder='Same as the server', hint='Such as Europe/London.')
+                + ''.join(self.entry(f'backup-{k}', f'Backup time {k}', t and f'{t:%H:%M}', kind='time') for k, t in
+                          zip(('from', 'to'), self.cfg.backup or ('', ''), strict=True))
+                + '</div><p class="hint">No updates start during backup time. Leave empty if you make no backups.</p>')
         hooks = ''
         for kind, label, hint in (('alerts', 'Discord webhook for problems', 'Failed updates and password links. Keep this channel to yourself.'),
                                   ('updates', 'Discord webhook for results', 'What was updated, and major upgrades.')):
@@ -995,18 +1021,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.answer('', 303, Location=where, **headers)
 
     def page(self, title, body, code=200, nav=True):
-        links = ''
+        links, seconds = '', self.cfg.backup_turns() if nav and self.command == 'GET' else None
+        turn = f' data-turn="{seconds:.0f}"' if seconds else ''
         if nav:
             here = lambda p: ' aria-current="page"' if self.path.split('?')[0] == p else ''  # noqa: E731
             links = (f'<header><div><a class="brand" href="/">{ICON}Dockback</a><nav><a href="/"{here("/")}>Apps</a>'
                      f'<a href="/activity"{here("/activity")}>Activity</a><a href="/settings"{here("/settings")}>Settings</a></nav></div></header>')
         self.answer('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-                    f'<title>{e(title)} · Dockback</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.json">'
+                    f'<title>{e(title)}{"" if "Dockback" in title else " · Dockback"}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.json">'
                     '<meta name="theme-color" content="#0d3b4c"><link rel="stylesheet" href="/style.css"><script src="/script.js" defer></script></head>'
-                    f'<body><a class="skip" href="#main">Skip to content</a>{links}<main id="main" tabindex="-1">{body}</main></body></html>', code)
+                    f'<body><a class="skip" href="#main">Skip to content</a>{links}<main id="main" tabindex="-1"{turn}>{body}</main></body></html>', code)
 
-    def message(self, title, text, code):
-        self.page(*gate(title, e(text), '<p><br><a class="button" href="/">Back to apps</a></p>'), code=code, nav=False)
+    def message(self, title, text, code, button='Back to apps', where='/'):
+        text = re.sub(r'"?(sudo [\w-]+ [\w -]*[\w-])"?', r'<code>\1</code>', html.escape(text, quote=False))
+        self.page(*gate(title, text, f'<p><br><a class="button" href="{e(where)}">{button}</a></p>'), code=code, nav=False)
 
     @property
     def cookie(self):
@@ -1050,7 +1078,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except core.Problem as x:
             core.log(f'web page: {x}')
             if re.search(r'docker (daemon|api)', str(x), re.I):
-                return self.message('Docker is not reachable', 'Start it on the server: sudo systemctl start docker', 503)
+                return self.message('Docker is not reachable', 'Start it on the server: sudo systemctl start docker', 503, 'Try again',
+                                    self.path if self.command == 'GET' else '/')
             self.message('Action failed' if self.command == 'POST' else 'Settings problem' if str(x).startswith('Mistake') else 'Page not available', str(x) if self.session else 'See the dockback-web log.', 400)
         except Exception as x:
             core.log(f'web page: {type(x).__name__}: {x}')
@@ -1117,7 +1146,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def setup_page(self, code, wrong=''):
         if not self.login.link_ok(code):
-            return self.message('Link expired', 'Links work once, for an hour. Request a new one.', 403)
+            return self.message('Link expired', 'Links work once, for an hour.', 403, 'Request a new link')
         self.page(*gate('Set a password', f'At least {MIN_PASSWORD} characters.',
                         f'{f"""<p class="note bad small" role="alert">{e(wrong)}</p>""" if wrong else ""}<form method="post" action="/setup">'
                         f'<input type="hidden" name="code" value="{e(code)}"><input type="hidden" name="username" value="dockback" autocomplete="username">'
@@ -1211,10 +1240,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         day, at, plan = form.get('day', ''), form.get('time', ''), schedule()
         if plan and (day not in ('', 'custom', *DAYS) or not re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', at)):
             raise core.Problem('Choose a day and a time.')
+        backup = [form.get(f'backup-{k}', '').strip() for k in ('from', 'to')]
+        if bool(backup[0]) != bool(backup[1]) or backup[0] and backup[0] == backup[1]:
+            raise core.Problem('Backup time needs a start and a different end, or leave both empty.')
+        backup = '-'.join(backup) if backup[0] else ''
+        try:
+            core.time_span(backup)
+        except core.Problem:
+            raise core.Problem('Backup time needs times such as 02:00.') from None
         base, old_zone = self.cfg.from_file, self.cfg.web.get('timezone', '')
 
         def edit(page):
             self.put(page, 'min_free_gb', free, base.get('min_free_gb', 10))
+            self.put(page, 'backup_time', backup, base.get('backup_time', ''))
             for key, value in (('keep', keep), ('timeout', timeout)):
                 self.put(page.setdefault('defaults', {}), key, value, base.get('defaults', {}).get(key, core.DEFAULTS[key]))
             self.put(page.setdefault('web', {}), 'timezone', zone, base.get('web', {}).get('timezone', ''))
@@ -1369,6 +1407,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     'upgrade': ['upgrade', name, form.get('service', '')]}.get(what)
             if not args:
                 return self.message('Not found', 'This action does not exist.', 404)
+        if what in STARTS_UPDATE and (until := self.cfg.backup_until()):  # the page can be older than that
+            return self.message('Backup time', f'Updates can start at {Page(self.cfg, self.job, "").clock(until)}.', 409, where=back)
         if core.running_now(self.cfg) or not self.job.start(*args):
             return self.message('Dockback is busy', 'Try again when the current action finishes.', 409)
         time.sleep(0.4)  # so that the next page already shows it

@@ -12,7 +12,6 @@ dest=${DESTDIR:-}
 bin=$dest/usr/local/sbin
 units=$dest/etc/systemd/system
 conf=$dest/etc/dockback.toml
-state=/var/lib/dockback
 
 fail() { echo "install: $*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -21,6 +20,10 @@ if [ -z "$dest" ]; then
 	[ "$(id -u)" = 0 ] || fail "run it as root: sudo sh install.sh"
 	[ -d /run/systemd/system ] || fail "Dockback needs Linux with systemd"
 fi
+
+# Where the restore points are: copies_dir in the settings.
+state=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["copies_dir"])' "$conf" 2>/dev/null) || state=/var/lib/dockback
+! [ -e "$dest$state/in-progress.json" ] || fail "an update is running or was interrupted. Finish it first: dockback recover"
 
 if [ "${1:-}" = --uninstall ]; then
 	[ -n "$dest" ] || systemctl disable --now dockback.timer dockback-web.service dockback-recover.service 2>/dev/null || true
@@ -38,7 +41,6 @@ fi
 if [ -z "$dest" ]; then
 	docker compose version >/dev/null 2>&1 || fail "Docker with Compose is needed: \"docker compose version\" must work"
 	has rsync || fail "rsync is needed: install it with your package manager, such as apt install rsync"
-	! [ -e "$state/in-progress.json" ] || fail "an update is running or was interrupted. Finish it first: dockback recover"
 fi
 
 # Each file is written beside the old one and then takes its place, so a running update is not disturbed.
@@ -68,7 +70,7 @@ fi
 folders=$(docker ps -q 2>/dev/null | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null |
 	while read -r d; do
 		if [ -n "$d" ] && [ -d "$d" ]; then dirname "$d"; fi
-	done | grep -v '["\\]' | sort | uniq -c | sort -rn | awk '{$1 = ""; print substr($0, 2)}') || folders=
+	done | grep -v -e '["\\]' -e '^/$' | sort | uniq -c | sort -rn | awk '{$1 = ""; print substr($0, 2)}') || folders=
 mkdir -p "$(dirname "$conf")"
 (umask 077 && cp dockback.example.toml "$conf.new")
 if [ -n "$folders" ]; then

@@ -84,6 +84,68 @@ class Retry(unittest.TestCase):
         self.run_it('update')
         self.assertEqual(self.sent, quiet, 'an answer starts the week again')
 
+    def backup(self, start, now):
+        """Backup time from 02:00 to 04:30, on a clock that only moves when something sleeps."""
+        (self.tmp / 'settings.toml').write_text(f'backup_time = "{start}-04:30"\n' + (self.tmp / 'settings.toml').read_text() + '[web]\ntimezone = "UTC"\n')
+        self.clock = [dockback.datetime.datetime.fromisoformat(f'2030-01-06T{now}:00+00:00').timestamp()]
+        for name, new in ('time', lambda: self.clock[0]), ('sleep', lambda s: self.clock.__setitem__(0, self.clock[0] + s)):
+            self.addCleanup(setattr, dockback.time, name, getattr(dockback.time, name))
+            setattr(dockback.time, name, new)
+
+    def updates(self, minutes):
+        """Updates that take some time. Returns when each one started."""
+        started = []
+
+        def update(st, again=False, upgrade=None):
+            started.append((st.name, f'{dockback.datetime.datetime.fromtimestamp(self.clock[0], dockback.datetime.UTC):%H:%M}'))
+            self.clock[0] += minutes * 60
+            st.changes = [('x', '1', '2')]
+            return 'updated', '1 → 2'
+        dockback.Stack.update = update
+        return started
+
+    def test_a_scheduled_run_starts_after_backup_time(self):
+        self.backup('02:00', '03:00')
+        self.assertEqual(self.run_it('--retry', 'update'), 0)
+        self.assertEqual((self.asked, self.clock[0] % 86400), (['one', 'two'], 4.5 * 3600))
+        self.assertEqual(self.sent, ['✅ All apps up to date ✅'])
+
+    def test_a_running_update_finishes_and_the_next_app_waits(self):
+        for args in ['update'], ['--retry', 'update'], ['update', 'one', 'two']:
+            with self.subTest(args):
+                self.setUp()
+                self.backup('02:00', '01:55')
+                started = self.updates(10)
+                self.assertEqual(self.run_it(*args), 0)
+                self.assertEqual(started, [('one', '01:55'), ('two', '04:30')])
+                self.assertEqual(len(self.sent), 2, 'both results, and not that everything was up to date')
+
+    def test_a_new_update_is_refused_during_backup_time(self):
+        self.backup('02:00', '03:00')
+        for args in ['update'], ['update', 'one'], ['upgrade', 'one', 'x']:
+            with self.assertRaisesRegex(dockback.Problem, 'New updates can start at 04:30'):
+                self.run_it(*args)
+        self.assertEqual(self.asked, [])
+
+    def test_a_failed_update_does_not_make_everything_up_to_date(self):
+        self.backup('02:00', '01:55')
+
+        def update(st, again=False, upgrade=None):
+            self.clock[0] += 600
+            st.changes = [('x', '1', '2')]
+            return ('undone', '1 → 2: broken') if st.name == 'one' else ('same', '')
+        dockback.Stack.update = update
+        self.assertEqual(self.run_it('--retry', 'update'), 1)
+        self.assertEqual(len(self.sent), 1, self.sent)
+
+    def test_removing_backup_time_lets_updates_go_on(self):
+        self.backup('02:00', '03:00')
+        cfg = dockback.Config(self.tmp / 'settings.toml')
+        dockback.write_json(cfg.page_file, {'backup_time': ''})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(dockback.wait_for_backup(cfg, []).backup, None)
+        self.assertEqual(self.clock[0] % 86400, 3 * 3600 + 60)
+
     def test_no_answer_is_told_apart_from_other_failures(self):
         for text, kind in (('toomanyrequests: You have reached your unauthenticated pull rate limit', dockback.Unreachable),
                            ('dial tcp: lookup example.com: no such host', dockback.Unreachable),

@@ -4,6 +4,7 @@ stacks_dir = "/opt/stacks"            # holds one folder for each app, with its 
 copies_dir = "/var/lib/dockback"      # where restore points go; must be outside stacks_dir
 status_file = ""                      # a small JSON file with counts for a dashboard, without app names
 min_free_gb = 10                      # never fill the disk further than this
+backup_time = ""                      # when your backups run, such as "02:00-04:30": no updates start then, and rollbacks still work
 
 # Discord, easiest to set up on the web page. Each file holds one webhook address. Keep them readable by root only:
 # anyone with the address can post.

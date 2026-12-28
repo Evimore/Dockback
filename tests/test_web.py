@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -16,7 +17,7 @@ from tests import demo
 web = demo.load('dockback-web')
 
 
-class Web(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='cu-test-')
         self.addCleanup(tmp.cleanup)
@@ -59,6 +60,11 @@ class Web(unittest.TestCase):
         self.csrf = re.search('name="csrf" value="([^"]+)"', self.ask('GET', '/').text)[1]
         return code
 
+    def do(self, action, **form):
+        return self.ask('POST', '/do/' + action, form | {'csrf': self.csrf})
+
+
+class Web(Base):
     def test_nothing_is_shown_or_done_without_logging_in(self):
         for path in ('/', '/activity', '/settings', '/app/cloud', '/back/home/x', '/upgrade/cloud/cloud'):
             a = self.ask('GET', path)
@@ -244,7 +250,7 @@ class Web(unittest.TestCase):
 
         self.assertIn('Home updated', after(0, 'update', 'home', home=('updated', 'home 1 → 2')))
         text = after(1, 'update', 'home', home=('undone', 'home 1 → 2: home is unhealthy'))
-        self.assertIn('Update failed: Home. Rolled back and running.', text)
+        self.assertIn('<strong>Update failed: Home</strong>', text)
         self.assertIn('1 → 2. Rolled back: home is unhealthy', text)
         self.assertIn('1 updated, 1 failed', after(1, 'update', home=('updated', 'x'), music=('undone', 'x: y')))
         self.assertIn('Notes is up to date', after(0, 'look', 'notes'))
@@ -255,7 +261,7 @@ class Web(unittest.TestCase):
         self.cfg.new_file.write_text(json.dumps(new | {'unknown': ['notes', 'feeds']}))
         self.assertIn('2 apps not checked', after(0, 'update'))
         self.assertIn('Not checked: Notes', after(0, 'look', 'notes'))
-        self.assertIn('>Not checked</span>', self.ask('GET', '/app/notes').text)
+        self.assertIn('>Not checked<span', self.ask('GET', '/app/notes').text)
 
     def test_times_in_the_log_are_the_owners(self):
         page = web.Page(self.cfg, web.Handler.job, '')
@@ -323,13 +329,22 @@ class Web(unittest.TestCase):
         self.assertEqual(shown('upgrades'), ['cloud'])
         self.assertEqual(shown('problems'), ['music'])
         self.assertEqual(len(shown('<nonsense>')), len(demo.APPS))
-        self.assertIn('2 with updates</a>', self.ask('GET', '/').text)
+        home = self.ask('GET', '/').text
+        lines = re.findall(r'<a href="/\?show=([^#]+)#apps"><b>(\d+)</b>([^<]+)</a>', home)
+        self.assertEqual(lines, [('updates', '2', 'updates available'), ('upgrades', '1', 'upgrade available'), ('problems', '1', 'problem'),
+                                 ('current', '6', 'up to date'), ('paused', '1', 'paused')])
+        self.assertEqual(sum(int(n) for _, n, _ in lines), len(demo.APPS), 'every app is accounted for')
+        self.assertEqual(home.count('stroke-dasharray'), len(lines), 'and the ring shows the same')
+        self.assertEqual(shown('paused'), ['wiki'])
+        self.cfg.new_file.write_text(json.dumps({'time': 1, 'unknown': ['feeds', 'notes']}))
+        self.assertEqual(shown('not-checked'), ['feeds', 'notes'])
+        self.assertIn('Retries every hour', self.ask('GET', '/?show=not-checked').text)
 
     def test_containers_that_cannot_be_managed_are_listed_with_the_reason(self):
         self.set_up_and_log_in()
         page = self.ask('GET', '/settings').text
         self.assertIn('<strong>tunnel</strong><p class="small soft">Started without Compose</p>', page)
-        self.assertIn('<strong>monitor</strong><p class="small soft">Its folder /srv/monitor is not in stacks_dir</p>', page)
+        self.assertIn('<strong>monitor</strong><p class="small soft">To manage it, add /srv to stacks_dir in the settings file.</p>', page)
         data = json.loads((self.tmp / 'data.json').read_text())
         for c in data['containers']:
             if c['Name'] == '/notes':
@@ -568,6 +583,12 @@ class Web(unittest.TestCase):
         self.assertEqual(self.ask('POST', '/do/look', {'name': 'notes', 'csrf': self.csrf}).status, 303)
         self.assertEqual(self.ran, [('look', 'notes')])
 
+    def test_the_main_page_is_called_dockback(self):
+        self.assertIn('<title>Set up Dockback</title>', self.ask('GET', '/').text)
+        self.set_up_and_log_in()
+        self.assertIn('<title>Dockback</title>', self.ask('GET', '/').text)
+        self.assertIn('<title>Home · Dockback</title>', self.ask('GET', '/app/home').text)
+
     def test_logging_out(self):
         self.set_up_and_log_in()
         self.ask('POST', '/logout', {'csrf': self.csrf})
@@ -579,6 +600,104 @@ class Web(unittest.TestCase):
         self.assertNotIn(demo.PASSWORD, text)
         self.assertNotIn(self.cookie.split('=')[1], text)
         self.assertEqual(self.login.file.stat().st_mode & 0o077, 0)
+
+
+class BackupTime(Base):
+    """No updates start while backups run, and everything else goes on."""
+    def set_up(self, start, end, zone='UTC'):
+        self.set_up_and_log_in()
+        web.core.write_json(self.cfg.page_file, {'backup_time': f'{start}-{end}', 'web': {'timezone': zone}})
+
+    def around_now(self):
+        now = time.time()
+        clock = [time.strftime('%H:%M', time.gmtime(now + s)) for s in (-3600, 3600)]
+        self.set_up(*clock)
+        return clock[1]
+
+    def test_update_buttons_are_off_and_say_why(self):
+        end = self.around_now()
+        for path in '/', '/app/home', '/app/music', '/upgrade/cloud/cloud':
+            page = self.ask('GET', path).text
+            self.assertRegex(page, f'<button type="button" class="main tip" aria-disabled="true">(Update|Retry|Upgrade)[^<]*'
+                                   f'<span class="hide">: Backup time. Updates can start at {end}.</span>', path)
+            for action in web.STARTS_UPDATE:
+                self.assertNotIn(f'action="/do/{action}"', page, path)
+        self.assertIn(f'Backup time until {end}', self.ask('GET', '/').text)
+
+    def test_the_server_refuses_updates_too(self):
+        self.around_now()
+        for action, form in (('update-all', {}), ('update', {'name': 'home'}), ('again', {'name': 'music'}), ('upgrade', {'name': 'cloud', 'service': 'cloud'})):
+            self.assertEqual(self.do(action, **form).status, 409, action)
+        self.assertEqual(self.ran, [])
+
+    def test_rolling_back_and_checking_stay_possible(self):
+        end = self.around_now()
+        stamp = self.cfg.stack('home').snapshots()[-1]
+        self.assertIn(f'It is backup time until {end}', self.ask('GET', f'/back/home/{stamp}').text)
+        self.assertEqual(self.do('back', name='home', copy=stamp).status, 303)
+        self.assertEqual(self.do('look').status, 303)
+        self.assertEqual([r[0] for r in self.ran], ['undo', 'look'])
+
+    def test_updates_that_wait_are_shown_and_do_not_block_a_rollback(self):
+        end = self.around_now()
+        job = web.Job(str(self.conf), self.cfg)
+        job.proc = type('Waiting', (), {'poll': lambda s: None, 'pid': 7})()
+        self.assertTrue(job.running())
+        with open(self.cfg.copies / '.waiting', 'w') as f:
+            web.core.fcntl.flock(f, web.core.fcntl.LOCK_EX)
+            f.write(json.dumps({'apps': ['home', 'media'], 'pid': 7}))
+            f.flush()
+            self.assertFalse(job.running())
+            page = self.ask('GET', '/').text
+            self.assertIn(f'<strong>2 updates waiting</strong><p class="small">Home, Media Server. Continues at {end}, after backup time.', page)
+            self.assertNotIn('data-busy', page)
+        self.assertNotIn('waiting</strong>', self.ask('GET', '/').text)
+
+    def test_it_is_set_on_the_page(self):
+        self.set_up_and_log_in()
+        form = {'keep': 3, 'timeout': 5, 'free': 10, 'timezone': '', 'on': 1, 'day': 'Sun', 'time': '05:00'}
+        for start, end, code in ('02:00', '', 400), ('02:00', '02:00', 400), ('2', '3', 400), ('23:30', '04:30', 303):
+            self.assertEqual(self.do('save-updates', **form, **{'backup-from': start, 'backup-to': end}).status, code, (start, end))
+        self.assertEqual(web.core.read_json(self.cfg.page_file, {})['backup_time'], '23:30-04:30')
+        self.assertIn('id="backup-to" name="backup-to" type="time" value="04:30"', self.ask('GET', '/settings').text)
+        self.assertEqual(self.do('save-updates', **form).status, 303)
+        self.assertNotIn('backup_time', web.core.read_json(self.cfg.page_file, {}))
+
+    def test_it_can_pass_midnight_and_follows_the_time_zone(self):
+        cfg = self.cfg
+        cfg.backup, cfg.web = web.core.time_span('23:00-04:30'), {'timezone': 'Asia/Tokyo'}
+        at = lambda text: web.core.datetime.datetime.fromisoformat(text + '+09:00').timestamp()  # noqa: E731
+        for now, end in (('2030-01-01T22:59', None), ('2030-01-01T23:00', '2030-01-02T04:30'), ('2030-01-02T04:29', '2030-01-02T04:30'), ('2030-01-02T04:30', None)):
+            self.assertEqual(cfg.backup_until(at(now)), end and at(end), now)
+
+
+class SeveralFolders(Base):
+    def test_an_app_that_is_in_two_folders_is_left_alone(self):
+        self.set_up_and_log_in()
+        (self.tmp / 'more' / 'home').mkdir(parents=True)
+        (self.tmp / 'more' / 'home' / 'compose.yml').write_text('services: {}')
+        self.conf.write_text(self.conf.read_text().replace(f'stacks_dir = "{self.tmp}/stacks"', f'stacks_dir = ["{self.tmp}/stacks", "{self.tmp}/more"]'))
+        self.assertNotIn('/app/home"', self.ask('GET', '/').text.split('Recent activity')[0])
+        self.assertIn(f'<strong>home</strong><p class="small soft">It is in several folders: {self.tmp}/stacks/home, {self.tmp}/more/home.', self.ask('GET', '/settings').text)
+        with self.assertRaisesRegex(web.core.Problem, 'several folders'):
+            web.core.Config(self.conf).stack('home')
+
+
+class Versions(unittest.TestCase):
+    def test_an_image_without_a_version_is_not_asked_about_every_day(self):
+        asked, core = [], web.core
+        cfg = type('Cfg', (), {'copies': pathlib.Path(tempfile.mkdtemp(prefix='cu-test-'))})
+        self.addCleanup(shutil.rmtree, cfg.copies)
+        for name, new in ('FOUND', {}), ('published_version', lambda *a: asked.append(1) or ''):
+            self.addCleanup(setattr, core, name, getattr(core, name))
+            setattr(core, name, new)
+        image = {'Config': {}, 'Created': '2030-01-02T00', 'RepoTags': ['x:latest'], 'RepoDigests': ['x@sha256:1']}
+        core.learn(cfg, 'x', image)
+        core.learn(cfg, 'x', image)
+        self.assertEqual((len(asked), core.version_of(image)), (1, 'latest (2030-01-02)'))
+        core.FOUND['sha256:1'] -= 8 * 86400
+        core.learn(cfg, 'x', image)
+        self.assertEqual(len(asked), 2, 'its version tag can come out later')
 
 
 if __name__ == '__main__':

@@ -42,6 +42,24 @@ class Install(unittest.TestCase):
         self.assertEqual((self.dest / 'usr/local/sbin/dockback').stat().st_mode & 0o777, 0o755)
         self.assertEqual(len(list((self.dest / 'etc/systemd/system').iterdir())), 4)
 
+    def test_an_app_right_under_the_root_does_not_make_the_whole_disk_a_folder_of_apps(self):
+        self.docker(f'/tmp\n{self.tmp}/apps/one\n')
+        self.install()
+        self.assertEqual(tomllib.loads(self.conf.read_text())['stacks_dir'], [f'{self.tmp}/apps'])
+
+    def test_nothing_is_replaced_or_removed_halfway_through_an_update(self):
+        self.install()
+        for where in '/var/lib/dockback', '/srv/restore points':
+            self.conf.write_text(f'copies_dir = "{where}"\n')
+            journal = self.dest / where[1:] / 'in-progress.json'
+            journal.parent.mkdir(parents=True)
+            journal.write_text('{}')
+            self.assertIn('dockback recover', self.install(code=1))
+            self.assertIn('dockback recover', self.install('--uninstall', code=1))
+            self.assertTrue((self.dest / 'usr/local/sbin/dockback').exists())
+            journal.unlink()
+        self.assertIn('/srv/restore points', self.install('--uninstall'))
+
     def test_without_running_apps_it_says_what_to_set(self):
         self.docker('')
         self.assertIn('Set stacks_dir', self.install())
