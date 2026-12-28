@@ -97,7 +97,7 @@ button.pill::before{content:"";position:absolute;inset:-.45rem -.3rem}.app butto
 .pic.c1{background:#e8e2fa;color:#5a3fb0}.pic.c2{background:#fde6d3;color:#9a4a08}.pic.c3{background:#dcf2e4;color:#1b7045}.pic.c4{background:#fbe0e8;color:#a52a55}.pic.c5{background:#dde8fb;color:#2a55a8}
 @media(prefers-color-scheme:dark){.pic.c1{background:#2d2450;color:#bba8ff}.pic.c2{background:#402710;color:#ffbd80}.pic.c3{background:#12382a;color:#7fdca8}.pic.c4{background:#45192a;color:#ffa8c4}.pic.c5{background:#1a2e54;color:#9dc0ff}.pic:has(img){background:#dce8ea}}
 .event{flex-wrap:nowrap!important;align-items:flex-start!important;justify-content:flex-start!important}.event .pic{width:36px;height:36px;font-size:1rem;flex:none!important}.event .pic img{width:26px;height:26px}
-.event .line{display:flex;flex-wrap:wrap;gap:.25rem .6rem;align-items:center}.event .line a{color:inherit;font-weight:700;text-decoration:none}.event .line a:hover{text-decoration:underline}
+.line{display:flex;flex-wrap:wrap;gap:.25rem .6rem;align-items:center}.event .line a{color:inherit;font-weight:700;text-decoration:none}.event .line a:hover{text-decoration:underline}
 .event time{white-space:nowrap;flex:none}.day{font-size:.95rem;color:var(--soft);margin:1.6rem 0 .6rem}
 .tabs{display:flex;gap:.4rem;margin-top:1rem}.tabs a{padding:.45rem .9rem;border-radius:2rem;text-decoration:none;color:var(--soft);font-weight:600;font-size:.9rem;min-height:36px}
 .tabs a[aria-current]{background:var(--sea);color:var(--sea-ink)}.close{position:absolute;top:.35rem;right:.35rem;margin:0!important}.close button{border:0;background:none;padding:.4rem .8rem;font-size:1.2rem;color:inherit}
@@ -700,8 +700,8 @@ class Page:
         new = (self.badge('Update available', p['update'], 'warn') if p['update'] else '') + \
               (self.badge('Upgrade available', p['upgrade'], 'up') if p['upgrade'] else '') + \
               (f'<a class="button" href="/upgrade/{q(app["name"])}/{q(p["service"])}">Review upgrade</a>' if p['ours'] else '')
-        return (f'<li class="service"><div><strong>{e(p["name"])}</strong><p class="small soft">{e(p["version"])}</p></div>'
-                f'<div class="badges">{new}{self.pill(p)}</div></li>')
+        return (f'<li class="service"><div><div class="line"><strong>{e(p["name"])}</strong>{self.pill(p)}</div><p class="small soft">{e(p["version"])}</p></div>'
+                + (f'<div class="badges">{new}</div>' if new else '') + '</li>')
 
     @staticmethod
     def picture(app):

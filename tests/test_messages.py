@@ -78,7 +78,53 @@ link = "https://some-app.example.com"
 
     def test_the_version_of_ubuntu_is_not_the_version_of_the_app(self):
         image = {'Created': '2030-01-02T00:00', 'Config': {'Labels': {'org.opencontainers.image.version': '24.04', 'org.opencontainers.image.ref.name': 'ubuntu'}}}
-        self.assertEqual(dockback.version_of(image), 'built 2030-01-02')
+        self.assertEqual(dockback.version_of(image), 'image (2030-01-02)')
+
+
+    def test_the_most_exact_version_tag_is_used(self):
+        for tags, want in ((['2', '2.5.13', 'latest'], '2.5.13'), (['2030.1.9-cuda', '2030.1.9'], '2030.1.9'), (['v1.2.3', '1.2'], 'v1.2.3'),
+                           (['latest', '3', 'abcdef12', '2030-01-02_050000'], ''), ([], '')):
+            self.assertEqual(dockback.exact(tags), want)
+        image = {'Created': '2030-01-02T00:00', 'RepoTags': ['localhost/dockback/x:2030-01-02_1', 'some/app:latest'], 'Config': {}}
+        self.assertEqual(dockback.version_of(image), 'latest (2030-01-02)')
+        branch = {'Labels': {'org.opencontainers.image.version': 'main'}}
+        self.assertEqual(dockback.version_of(image | {'Config': branch}), 'latest (2030-01-02)')
+        self.assertEqual(dockback.version_of(image | {'RepoTags': ['some/app:1.2.3', 'some/app:latest']}), '1.2.3')
+
+    def test_a_version_is_found_in_the_tags_of_the_registry_and_remembered(self):
+        asked = []
+
+        class Registry(http.server.BaseHTTPRequestHandler):
+            def answer(self):
+                asked.append(self.path)
+                body = json.dumps({'tags': ['latest', '1.9.0', '1.10.0', '1.10.1', 'dev']}).encode() if 'tags/list' in self.path else b''
+                self.send_response(200)
+                self.send_header('Docker-Content-Digest', 'sha256:same' if self.path.endswith('/1.10.0') else 'sha256:other')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                if self.command == 'GET':
+                    self.wfile.write(body)
+
+            do_GET = do_HEAD = answer
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Registry)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(dockback.FOUND.clear)
+        ref = f'127.0.0.1:{server.server_port}/some/app:latest'
+        image = {'Created': '2030-01-02T00:00', 'RepoTags': [ref], 'RepoDigests': [f'{ref}@sha256:same'], 'Config': {}}
+        with tempfile.TemporaryDirectory() as d:
+            cfg = type('Cfg', (), {'copies': pathlib.Path(d)})
+            dockback.learn(cfg, ref, image)
+            n = len(asked)
+            dockback.learn(cfg, ref, image)
+            self.assertEqual(len(asked), n, 'asked only once')
+            self.assertEqual(json.loads((cfg.copies / 'versions.json').read_text()), {'sha256:same': '1.10.0'})
+        self.assertEqual(dockback.version_of(image | {'RepoTags': []}), '1.10.0', 'also when the tag has moved on')
 
 
 if __name__ == '__main__':

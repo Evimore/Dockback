@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.error
@@ -161,6 +162,7 @@ class Config:
         self.new_file = self.copies / 'new.json'  # what the last look found
         self.paused_file = self.copies / 'paused.json'
         self.history_file = self.copies / 'history.jsonl'
+        FOUND.update(read_json(self.copies / 'versions.json', {}))
 
     def stack(self, name):
         for folder in self.stacks_dirs:
@@ -210,6 +212,39 @@ def image_id(ref):
     return run('docker', 'image', 'inspect', '-f', '{{.Id}}', ref, check=False) or None
 
 
+FOUND_LOCK = threading.Lock()
+FOUND = {}  # versions of images that don't say theirs, by digest: found in the tags of their registry
+
+
+def exact(tags):
+    """The most exact version among some tags, such as 2.5.13 rather than 2.5 or latest, or ''."""
+    good = [t for t in tags if re.fullmatch(r'v?\d+(\.\d+)+([-+._]\w[\w.+-]*)?', t)]
+    return min(good, key=lambda t: (-len(re.findall(r'\d+', re.match(r'v?[\d.]+', t)[0])), len(t), t), default='')
+
+
+def tags_of(c):
+    """The tags an image has here, without the ones made for restore points."""
+    return [t.rpartition(':')[2] for t in c.get('RepoTags') or [] if not t.startswith('localhost/')]
+
+
+def digests_of(c):
+    return [d.partition('@')[2] for d in c.get('RepoDigests') or []]
+
+
+def learn(cfg, ref, c):
+    """Find out the version of an image that doesn't say it, and remember it: after an update its tags are gone."""
+    if own_version(c) or not digests_of(c) or any(d in FOUND for d in digests_of(c)):
+        return
+    found = exact(tags_of(c))
+    if found.count('.') < 2:
+        with contextlib.suppress(Exception):  # only a detail on the web page
+            found = published_version(ref, digests_of(c)) or found
+    if found:
+        with FOUND_LOCK:
+            FOUND.update(dict.fromkeys(digests_of(c), found))
+            write_json(cfg.copies / 'versions.json', dict(list(FOUND.items())[-1000:]))
+
+
 def version(image):
     try:
         c = json.loads(run('docker', 'image', 'inspect', image))[0]
@@ -226,23 +261,32 @@ def for_this_machine(info):
     return next((v for k, v in info.items() if k.startswith(f'linux/{arch}')), None) or next(iter(info.values()))
 
 
-def newest_version(ref, digest):
+def newest_version(cfg, ref, digest):
     """The version of an image that is only in its registry, or '' when it doesn't say."""
     with contextlib.suppress(Exception):  # only a detail on the web page
         info = for_this_machine(json.loads(run('docker', 'buildx', 'imagetools', 'inspect', f'{ref}@{digest}', '--format', '{{json .Image}}', timeout=60)))
-        return version_of({'Config': info.get('config') or {}, 'Created': info.get('created') or '', 'RepoTags': [ref]})
+        c = {'Config': info.get('config') or {}, 'Created': info.get('created') or '', 'RepoDigests': [f'{ref}@{digest}'],
+             'RepoTags': [ref if ':' in ref.rpartition('/')[2] else ref + ':latest']}
+        learn(cfg, ref, c)
+        return version_of(c)
     return ''
 
 
 def version_of(c):
-    """The version of an app, from what docker says about its image."""
+    """The version of an app: what its image says, else a tag with a version, else its tag and date."""
+    return (own_version(c) or next((FOUND[d] for d in digests_of(c) if d in FOUND), '') or exact(tags_of(c))
+            or f'{next(iter(tags_of(c)), "image")} ({c["Created"][:10]})')
+
+
+def own_version(c):
+    """The version an image says it has, or ''."""
     labels = c['Config'].get('Labels') or {}
     # an image built on Ubuntu inherits Ubuntu's own version when it doesn't set one
     label = labels.get('org.opencontainers.image.version') if labels.get('org.opencontainers.image.ref.name') != 'ubuntu' else None
     env = dict(e.split('=', 1) for e in c['Config'].get('Env') or [] if '=' in e)
     own = next((v for k, v in env.items() if k.endswith('_VERSION') and
                 {'PG': 'postgres'}.get(k[:-8], k[:-8].lower()) in ' '.join(c.get('RepoTags') or []).lower()), None)
-    return own or label or 'built ' + c['Created'][:10]
+    return own or (label if re.search(r'\d', label or '') else '')  # some only name a branch, such as "main"
 
 
 class Stack:
@@ -487,6 +531,9 @@ class Stack:
             changed = [s for s in images if new[s] != images[s]['id']]
             if not changed:
                 return 'same', ''
+            for s in changed:
+                for i in images[s]['id'], new[s]:
+                    learn(self.cfg, images[s]['ref'], json.loads(run('docker', 'image', 'inspect', i))[0])
             self.changes = [(s, version(images[s]['id']), version(new[s])) for s in changed]
             bad = self.cfg.state().get('failed', {}).get(self.name, [])
             if not (again or upgrade) and any(new[s] in bad for s in changed):
@@ -630,35 +677,46 @@ def asking_a_registry():
         raise
 
 
-def newest_digest(ref):
-    """The digest a tag points at in its registry. Asks only for the headers, which Docker Hub does not count as a download."""
+def address(ref):
+    """Which registry an image is in: its name, the server to ask, the image's name there, and its tag."""
     first, _, rest = ref.partition('/')
     if rest and ('.' in first or ':' in first or first == 'localhost'):
         host, name = first, rest
     else:
         host, name = 'docker.io', ref if rest else f'library/{ref}'
+    if host == 'docker.io' and '/' not in name:
+        name = f'library/{name}'
     name, tag = name.rsplit(':', 1) if ':' in name else (name, 'latest')
-    server = 'registry-1.docker.io' if host == 'docker.io' else host
+    return host, 'registry-1.docker.io' if host == 'docker.io' else host, name, tag
+
+
+def ask_registry(server, name, path, headers, method='GET'):
+    """Returns (headers, body). 'headers' keeps the token that the registry asked for."""
     scheme = 'http' if server.split(':')[0] in ('localhost', '127.0.0.1') else 'https'
-    headers = {'Accept': MANIFESTS, 'User-Agent': 'dockback'}
 
     def ask():
-        req = urllib.request.Request(f'{scheme}://{server}/v2/{name}/manifests/{tag}', headers=headers, method='HEAD')
+        req = urllib.request.Request(f'{scheme}://{server}/v2/{name}/{path}', headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=20) as a:
-            return a.headers.get('Docker-Content-Digest')
+            return a.headers, a.read()
 
     try:
-        try:
-            digest = ask()
-        except urllib.error.HTTPError as e:
-            where = dict(re.findall(r'(\w+)="([^"]*)"', e.headers.get('WWW-Authenticate', '')))
-            if e.code != 401 or not where.get('realm', '').startswith('https://'):
-                raise
-            query = urllib.parse.urlencode({'service': where.get('service', ''), 'scope': f'repository:{name}:pull'})
-            with urllib.request.urlopen(f'{where["realm"]}?{query}', timeout=20) as a:
-                token = json.load(a)
-            headers['Authorization'] = 'Bearer ' + (token.get('token') or token['access_token'])
-            digest = ask()
+        return ask()
+    except urllib.error.HTTPError as e:
+        where = dict(re.findall(r'(\w+)="([^"]*)"', e.headers.get('WWW-Authenticate', '')))
+        if e.code != 401 or not where.get('realm', '').startswith('https://'):
+            raise
+        query = urllib.parse.urlencode({'service': where.get('service', ''), 'scope': f'repository:{name}:pull'})
+        with urllib.request.urlopen(f'{where["realm"]}?{query}', timeout=20) as a:
+            token = json.load(a)
+        headers['Authorization'] = 'Bearer ' + (token.get('token') or token['access_token'])
+        return ask()
+
+
+def newest_digest(ref):
+    """The digest a tag points at in its registry. Asks only for the headers, which Docker Hub does not count as a download."""
+    host, server, name, tag = address(ref)
+    try:
+        digest = ask_registry(server, name, f'manifests/{tag}', {'Accept': MANIFESTS, 'User-Agent': 'dockback'}, 'HEAD')[0].get('Docker-Content-Digest')
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
         if getattr(e, 'code', None) == 429:
             raise Unreachable(f'{host} allows no more requests for now. Try again in a few hours.') from e
@@ -667,6 +725,32 @@ def newest_digest(ref):
         digest = None  # a private image: docker knows how to log in
     with asking_a_registry():
         return digest or run('docker', 'buildx', 'imagetools', 'inspect', ref, '--format', '{{.Manifest.Digest}}', timeout=60)
+
+
+def published_version(ref, digests):
+    """The version tag in the registry that is the same image, such as 1.15.1 for "latest", or ''."""
+    host, server, name, _ = address(ref)
+    if host == 'docker.io':  # Docker Hub tells which image each tag is, newest first
+        same, url = [], f'https://hub.docker.com/v2/repositories/{name}/tags?page_size=100&ordering=last_updated&name=.'
+        for _ in range(5):
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'dockback'}), timeout=20) as a:
+                page = json.load(a)
+            same += [t['name'] for t in page['results'] if {t.get('digest'), *(i.get('digest') for i in t.get('images') or [])} & set(digests)]
+            url = page.get('next') or ''
+            if exact(same) or not url.startswith('https://hub.docker.com/'):
+                break
+        return exact(same)
+    headers, tags, path = {'Accept': MANIFESTS, 'User-Agent': 'dockback'}, [], 'tags/list?n=1000'
+    for _ in range(10):  # others only list the names: ask about the highest versions
+        got, body = ask_registry(server, name, path, headers)
+        tags += json.loads(body).get('tags') or []
+        more = re.search(r'<[^>]*/tags/list\?([^>]+)>;\s*rel="?next', got.get('Link') or '')
+        if not more:
+            break
+        path = f'tags/list?{more[1]}'
+    tags = sorted((t for t in tags if re.fullmatch(r'v?\d+(\.\d+)+', t)), key=lambda t: [int(x) for x in re.findall(r'\d+', t)], reverse=True)
+    same = [t for t in tags[:12] if ask_registry(server, name, f'manifests/{t}', headers, 'HEAD')[0].get('Docker-Content-Digest') in digests]
+    return exact(same)
 
 
 def major(config, env):
@@ -743,10 +827,14 @@ def look(cfg, names):
     versions = new.get('versions', {})  # what the page says about them: service -> digest and version
 
     def ask(st):
-        found = st.news(st.running())
+        now, refs = st.running(), st.services()
+        for s in now:
+            if s in refs:
+                learn(cfg, refs[s], json.loads(run('docker', 'image', 'inspect', now[s]['Image']))[0])
+        found = st.news(now)
         for s in found:
             if versions.get(f'{st.name}/{s}', [None])[0] != st.newest[s]:
-                versions[f'{st.name}/{s}'] = [st.newest[s], newest_version(st.services()[s], st.newest[s])]
+                versions[f'{st.name}/{s}'] = [st.newest[s], newest_version(cfg, refs[s], st.newest[s])]
         return found
 
     with concurrent.futures.ThreadPoolExecutor(6) as pool:

@@ -94,6 +94,9 @@ the page's own address can only be set in the file.
 **Names** come from Docker. An app is called what its folder is called, until you give it another name in its settings. Inside,
 each service has the name of its container.
 
+**Versions** come from the image. When it doesn't say one, Dockback looks for the version tag of the same image in its registry.
+If there is none, you see the image's tag and date, such as "latest (2030-01-02)".
+
 **Upgrades** are newer major versions. Some you approve on the page. Others Dockback leaves to you, such as PostgreSQL,
 whose data has to be moved by hand; the badge says how long your version still gets security fixes.
 
