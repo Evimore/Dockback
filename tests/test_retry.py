@@ -75,7 +75,7 @@ class Retry(unittest.TestCase):
             clock[0], self.sent[:] = now + day * 86400, []
             self.run_it('update')
             said.append(list(self.sent))
-        quiet, ping = ['⚠️ Apps not checked ⚠️'], ['@⚠️ Not checked for a week: two.']
+        quiet, ping = ['⚠️ Apps not checked ⚠️'], ['@⚠️ Not checked for a week: two']
         self.assertEqual(said, [quiet, quiet, ping, [], ping])
         self.refusals = {}
         clock[0] += 60

@@ -216,7 +216,7 @@ class Web(unittest.TestCase):
         self.set_up_and_log_in()
         self.cfg.journal.write_text('{"stack": "photos"}')
         a = self.ask('GET', '/')
-        self.assertIn('Photos needs attention', a.text)
+        self.assertIn('Needs attention: Photos', a.text)
         self.assertIn('/do/recover', a.text)
 
     def test_busy(self):
@@ -244,17 +244,17 @@ class Web(unittest.TestCase):
 
         self.assertIn('Home updated', after(0, 'update', 'home', home=('updated', 'home 1 → 2')))
         text = after(1, 'update', 'home', home=('undone', 'home 1 → 2: home is unhealthy'))
-        self.assertIn('Home update failed and was rolled back', text)
+        self.assertIn('Update failed: Home. Rolled back and running.', text)
         self.assertIn('1 → 2. Rolled back: home is unhealthy', text)
         self.assertIn('1 updated, 1 failed', after(1, 'update', home=('updated', 'x'), music=('undone', 'x: y')))
         self.assertIn('Notes is up to date', after(0, 'look', 'notes'))
-        self.assertIn('Update available for Home', after(0, 'look', 'home'))
+        self.assertIn('Update available: Home', after(0, 'look', 'home'))
         self.assertIn('No new updates', after(0, 'update'))
         self.assertIn('Action failed', after(1, 'update'))
         new = json.loads(self.cfg.new_file.read_text())
         self.cfg.new_file.write_text(json.dumps(new | {'unknown': ['notes', 'feeds']}))
         self.assertIn('2 apps not checked', after(0, 'update'))
-        self.assertIn('Notes not checked', after(0, 'look', 'notes'))
+        self.assertIn('Not checked: Notes', after(0, 'look', 'notes'))
         self.assertIn('>Not checked</span>', self.ask('GET', '/app/notes').text)
 
     def test_times_in_the_log_are_the_owners(self):

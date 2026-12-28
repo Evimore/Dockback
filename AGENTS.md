@@ -40,6 +40,7 @@ On the page and in Discord: headings name the thing, buttons name the action, st
 reassurance and no explanation of what is already visible. Always the same words: update, major upgrade, roll back,
 restore point, activity.
 A message that should notify someone starts with a sentence above the box: phones show nothing else.
+It says what happened first, then the app: "Update pending: Some App 2", "Update failed: Some App. Rolled back and running."
 
 ## Commits and pull requests
 

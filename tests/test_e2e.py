@@ -221,7 +221,7 @@ class Broken(Case):
         self.assertEqual((self.data / 'cache' / 'big').read_text(), 'not copied')
         self.assertEqual(self.messages[0][0], '/alerts')
         self.assertEqual(len(self.messages), 1, 'a failed run must not also say that all is well')
-        self.assertIn('update failed', self.messages[0][1])
+        self.assertIn('Update failed', self.messages[0][1])
         self.assertIn('app is unhealthy', self.messages[0][1])
         started = self.state()['State']['StartedAt']
         self.assertIn('failed before', self.tool('update'))
@@ -330,7 +330,7 @@ class PowerCut(Case):
         self.assertVersion(1)
         self.assertEqual(self.schema(), '1')
         self.assertEqual((self.data / 'precious').read_text(), 'keep me')
-        self.assertIn('update interrupted', self.messages[-1][1])
+        self.assertIn('Update interrupted', self.messages[-1][1])
         self.assertIn('updated', self.tool('update'), 'a power cut must not count against the new version')
         self.assertVersion(2)
 

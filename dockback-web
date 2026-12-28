@@ -406,19 +406,20 @@ class Page:
         if cmd == 'look' and good and name:
             new, key = core.read_json(self.cfg.new_file, {}), self.job.args[1]
             if key in new.get('unknown', []):
-                return f'{name} not checked', 'The registry limit was reached or it did not answer. Try again later.', False
-            return f'Update available for {name}' if key in new.get('updates', {}) else f'{name} is up to date', '', True
+                return f'Not checked: {name}', 'The registry limit was reached or it did not answer. Try again later.', False
+            return f'Update available: {name}' if key in new.get('updates', {}) else f'{name} is up to date', '', True
         if cmd == 'look' and good:
             return 'Check finished', '', True
         if cmd == 'undo':
-            return (f'{name} rolled back', '', True) if good else (f'{name} rollback failed', last, False)
+            return (f'{name} rolled back', '', True) if good else (f'Rollback failed: {name}', last, False)
         if cmd == 'recover' and good:
             return 'Rollback finished', '', True
         rows = [h for h in self.cfg.history(limit=200) if h['time'] >= self.job.started and h['result'] in ('updated', 'undone', 'error', 'skipped')]
         if name and rows:
             h = rows[0]
-            text = {'updated': 'updated', 'undone': 'update failed and was rolled back', 'skipped': 'update skipped'}.get(h['result'], 'update failed')
-            return f'{name} {text}', self.what(h), h['result'] == 'updated'
+            head = {'updated': f'{name} updated', 'undone': f'Update failed: {name}. Rolled back and running.',
+                    'skipped': f'Update skipped: {name}'}.get(h['result'], f'Update failed: {name}')
+            return head, self.what(h), h['result'] == 'updated'
         if rows:
             n = [h['result'] for h in rows]
             counts = (n.count('updated'), 'updated'), (n.count('undone') + n.count('error'), 'failed'), (n.count('skipped'), 'skipped')
@@ -436,7 +437,7 @@ class Page:
                    f'</strong></div><p class="small soft">{e(self.step(log))}You can close this page.</p>{self.details(log)}</div>')
         elif self.cfg.journal.exists():
             title = self.title(core.read_json(self.cfg.journal, {}).get('stack', 'An app'))
-            out = (f'<div class="note bad" role="alert"><strong>{e(title)} needs attention</strong><p>An update failed and could not be '
+            out = (f'<div class="note bad" role="alert"><strong>Needs attention: {e(title)}</strong><p>An update failed and could not be '
                    'rolled back. Updates are on hold.</p>' + self.button('Retry rollback', 'recover', 'main') + '</div>')
         elif self.job.ended and time.time() - self.job.ended < 600:
             head, text, good = self.outcome()
@@ -468,7 +469,7 @@ class Page:
             else:
                 text, side = f'{m["have"]} → {m["newest"]}', '<span class="pill">Manual upgrade</span>'
             rows += f'<li><div><strong>{e(what)}</strong><p class="small soft">{text}</p></div>{side}</li>'
-        return f'<h2>Major upgrades</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
+        return f'<h2>Major upgrades pending</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
 
     def what(self, h):
         text = h['text'].removeprefix(h['stack'] + ' ')
@@ -502,7 +503,7 @@ class Page:
         elif ready:
             head, sub = f'{len(ready)} update{"s" * (len(ready) != 1)} available', ''
         elif failed:
-            head, sub = f'{failed[0]["title"]} update failed' if len(failed) == 1 else f'{len(failed)} updates failed', 'Rolled back to the previous version.'
+            head, sub = f'Update failed: {failed[0]["title"]}' if len(failed) == 1 else f'{len(failed)} updates failed', 'Rolled back to the previous version.'
         elif looked and (missed or any(a['news'] for a in apps)):
             head, sub = 'No new updates', ''
         elif looked:

@@ -701,7 +701,7 @@ def app_embed(st, say, color, *fields):
 
 
 def undone_embed(st, reason):
-    return app_embed(st, f'❌ {st.title} update failed. Rolled back and running.', RED,
+    return app_embed(st, f'❌ Update failed: {st.title}. Rolled back and running.', RED,
                      field('Version', versions(st)), field('Reason', reason))
 
 
@@ -712,17 +712,15 @@ def updated_embed(fields):
 
 def waiting_embed(found, page=''):
     """'found' holds (app title, service, version in use, newest version, whether the page can install it)."""
-    title, service, a, b, ours = found[0]
-    if len(found) > 1:
-        say = 'Major upgrades available: ' + ', '.join(dict.fromkeys(f[0] for f in found))
-    else:
-        say = f'{title} {a + 1} is ready for your approval' if ours else f'{title}: {service} {b} is available as a manual upgrade'
-    return embed('Open Dockback' if page else 'Major upgrades', ORANGE, [field(f'{t}: {s}', f'`{x}` → `{y}`') for t, s, x, y, _ in found],
-                 say=f'⏳ {say}.', url=page)
+    names = [f'{t} {a + 1}' if ours else f'{t} ({s} {b})' for t, s, a, b, ours in found]
+    fields = [field(f'{t}: {s}', f'`{a}` → `{b}`' + ('' if ours else ' (manual)')) for t, s, a, b, ours in found]
+    text = 'Major upgrade. Needs your approval.' if any(f[4] for f in found) else 'Major upgrade. Install it by hand.'
+    return embed('Open Dockback' if page else 'Major upgrades', ORANGE, fields, text,
+                 say=f'⏳ Update{"s" * (len(found) > 1)} pending: {", ".join(names)}', url=page)
 
 
 def late_embed(titles):
-    return embed('Registry limit reached or no answer', ORANGE, say=f'⚠️ Not checked for a week: {", ".join(titles)}.')
+    return embed('Registry limit reached or no answer', ORANGE, say=f'⚠️ Not checked for a week: {", ".join(titles)}')
 
 
 def split(e):
@@ -868,7 +866,7 @@ def recover(cfg):
     log(f"{st.name}: rolling back: the update was interrupted")
     st.roll_back(job)
     cfg.record(st.name, 'undone', 'Interrupted')
-    send(cfg, 'alerts', app_embed(st, f'⚡ {st.title} update interrupted. Rolled back and running.', ORANGE))
+    send(cfg, 'alerts', app_embed(st, f'⚡ Update interrupted: {st.title}. Rolled back and running.', ORANGE))
 
 
 def update_and_retry(cfg):
@@ -941,8 +939,8 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True):
             alerts.append(undone_embed(st, text.split(': ', 1)[-1]))
         elif result == 'error':
             title = st.title if st else name
-            say = (f'🚨 {title} needs attention. It may be down, and updates are on hold.' if stuck else
-                   f'❌ {title} update failed. Nothing changed.')
+            say = (f'🚨 Needs attention: {title}. It may be down, and updates are on hold.' if stuck else
+                   f'❌ Update failed: {title}. Nothing changed.')
             alerts.append(app_embed(st, say, RED, field('Reason', text)) if st else embed(title, RED, [field('Reason', text)], say=say))
         elif result == 'skipped' and not quiet:
             skipped.append(app_field(st, text))
@@ -1076,7 +1074,7 @@ def main(argv):
                     with contextlib.suppress(Problem):
                         name = cfg.stack(name).title
                     send(cfg, 'alerts', embed(name, RED, [field('Reason', str(e))],
-                                               say=f'🚨 {name} needs attention. It may be down, and updates are on hold.'))
+                                               say=f'🚨 Needs attention: {name}. It may be down, and updates are on hold.'))
                     raise
             else:
                 return cmd_undo(cfg, names, yes)
