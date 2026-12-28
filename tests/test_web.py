@@ -24,7 +24,7 @@ class Web(unittest.TestCase):
         path = os.environ['PATH']
         self.addCleanup(os.environ.__setitem__, 'PATH', path)
         os.environ['PATH'] = f'{tmp.name}/bin:{path}'
-        self.server = web.http.server.ThreadingHTTPServer(('127.0.0.1', 0), web.Handler)
+        self.server = web.Server(('127.0.0.1', 0), web.Handler)
         self.port = self.server.server_port
         self.conf = demo.build(self.tmp, self.port)
         self.cfg = web.core.Config(self.conf)
@@ -60,7 +60,7 @@ class Web(unittest.TestCase):
         return code
 
     def test_nothing_is_shown_or_done_without_logging_in(self):
-        for path in ('/', '/activity', '/app/cloud', '/back/home/x', '/upgrade/cloud/cloud'):
+        for path in ('/', '/activity', '/settings', '/app/cloud', '/back/home/x', '/upgrade/cloud/cloud'):
             a = self.ask('GET', path)
             self.assertIn('Set up Dockback', a.text)
             self.assertNotIn('Documents', a.text)
@@ -181,7 +181,7 @@ class Web(unittest.TestCase):
         self.assertEqual(do('update', name='--config'), 404)
         self.assertEqual(do('delete', name='cloud'), 404)
         self.assertEqual(do('back', name='home', copy='../../x'), 404)
-        self.assertEqual(do('upgrade', name='cloud', service='db'), 400, 'only services with "upgrade" in the settings')
+        self.assertEqual(do('upgrade', name='cloud', service='cloud-db'), 400, 'only services with "upgrade" in the settings')
         self.assertEqual(self.ran, [])
         self.assertEqual(do('update', name='home'), 303)
         self.assertEqual(do('update-all'), 303)
@@ -295,11 +295,141 @@ class Web(unittest.TestCase):
         self.set_up_and_log_in()
         home, app = self.ask('GET', '/').text, self.ask('GET', '/app/cloud').text
         self.assertIn('>Upgrade pending</span>', home)
-        self.assertIn('<a href="/upgrade/cloud/cloud">Review Cloud 31</a>', home)
-        self.assertNotIn('Version 17', home, 'one that is done by hand is only on the page of its app')
-        self.assertIn('Needs your approval', app)
-        self.assertIn('16.4 · Version 17 is a manual upgrade', app)
-        self.assertNotIn('Major upgrade<', self.ask('GET', '/app/home').text)
+        for page in home, app:
+            self.assertIn('href="/upgrade/cloud/cloud">Review upgrade</a>', page)
+            self.assertIn("<strong>Cloud&#x27;s database</strong>", page)
+            self.assertIn('PostgreSQL 16 → 17', page)
+        self.assertIn('Version 17 available', home, 'also on the card of its app')
+        self.assertIn('2 upgrades</a>', home)
+        self.assertNotIn('Upgrades</h2>', self.ask('GET', '/app/home').text)
+
+    def test_advice_about_postgres_follows_its_support(self):
+        self.assertEqual(web.advice('PostgreSQL', 60), ('Nothing to do now. Version 60 gets security fixes until November 2072.', False))
+        self.assertTrue(web.advice('PostgreSQL', 11)[1])
+        self.assertNotIn('Nothing to do', web.advice('MySQL', 8)[0])
+
+    def save(self, what, **form):
+        return self.ask('POST', f'/do/{what}', form | {'csrf': self.csrf})
+
+    def test_settings_are_kept_beside_the_file(self):
+        self.set_up_and_log_in()
+        calls = []
+        original = web.set_schedule
+        self.addCleanup(setattr, web, 'set_schedule', original)
+        web.set_schedule = lambda *a: calls.append(a)
+        before = self.conf.read_text()
+        good = {'on': '1', 'day': 'Sun', 'time': '05:00', 'keep': '4', 'timeout': '7.5', 'free': '20', 'timezone': 'Europe/London'}
+        self.assertEqual(self.save('save-updates', **good).status, 303)
+        cfg = web.core.Config(self.conf)
+        self.assertEqual((cfg.defaults['keep'], cfg.defaults['timeout'], cfg.min_free, cfg.web['timezone']), (4, 450, 20 * 10**9, 'Europe/London'))
+        self.assertEqual(cfg.stack('home').opts['keep'], 4)
+        self.assertEqual(calls, [(True, 'Sun', '05:00', 'Europe/London')])
+        self.assertEqual(self.save('save-updates', **good | {'day': 'Mon'}).status, 303)
+        self.assertEqual(calls[1:], [(True, 'Mon', '05:00', 'Europe/London')])
+        for wrong in ({'keep': '0'}, {'keep': 'nan'}, {'timeout': 'inf'}, {'free': ''}, {'time': '5:00\nx'}, {'day': 'Sun\nOnCalendar=*'}, {'timezone': '../../etc/passwd'}):
+            self.assertEqual(self.save('save-updates', **good | wrong).status, 400, wrong)
+        self.assertEqual((len(calls), self.conf.read_text()), (2, before))
+        self.assertEqual(self.cfg.page_file.stat().st_mode & 0o077, 0)
+
+    def test_the_schedule_is_written_as_a_drop_in(self):
+        original = web.TIMER_DIR
+        self.addCleanup(setattr, web, 'TIMER_DIR', original)
+        web.TIMER_DIR = self.tmp / 'timer.d'
+        web.set_schedule(True, '', '04:30', 'Europe/London')
+        self.assertIn('\nOnCalendar=\nOnCalendar=*-*-* 04:30:00 Europe/London\n', (web.TIMER_DIR / 'zz-page.conf').read_text())
+        self.assertEqual(web.schedule(), {'on': True, 'day': 'Sun', 'time': '05:00'})
+
+    def test_the_page_cannot_change_folders_or_commands(self):
+        self.set_up_and_log_in()
+        web.core.write_json(self.cfg.page_file, {'stacks_dir': '/', 'copies_dir': '/', 'status_file': '/x', 'web': {'url': 'x', 'listen': ['x']},
+                                                 'defaults': {'busy': 'x'}, 'stacks': {'home': {'busy': 'x', 'data': ['/'], 'keep': 3}}})
+        cfg = web.core.Config(self.conf)
+        self.assertEqual((cfg.stacks_dir, cfg.copies, cfg.web['url']), (self.cfg.stacks_dir, self.cfg.copies, self.cfg.web['url']))
+        self.assertEqual((cfg.stack('home').opts['busy'], cfg.stack('home').opts['keep']), ('', self.cfg.stack('home').opts['keep']))
+
+    def test_webhooks_are_checked_and_never_shown(self):
+        self.set_up_and_log_in()
+        for wrong in ('https://evil.example.com/api/webhooks/1/x', 'http://discord.com/api/webhooks/1/x', 'https://discord.com.evil.example/api/webhooks/1/x'):
+            self.assertEqual(self.save('save-notify', alerts=wrong).status, 400, wrong)
+        self.assertEqual(self.save('save-notify', mention='<@everyone>').status, 400)
+        self.assertEqual(self.save('save-notify', alerts='https://discord.com/api/webhooks/123/sec-ret', mention='123456789012345678').status, 303)
+        file = self.cfg.copies / 'alerts-webhook'
+        self.assertEqual((file.read_text().strip(), file.stat().st_mode & 0o077), ('https://discord.com/api/webhooks/123/sec-ret', 0))
+        page = self.ask('GET', '/settings').text
+        self.assertNotIn('sec-ret', page)
+        self.assertIn('123456789012345678', page)
+        self.assertEqual(self.save('save-notify').status, 303)
+        self.assertEqual(web.core.Config(self.conf).notify, {'alerts_file': str(file)}, 'an empty field keeps the address')
+
+    def test_an_app_can_be_changed_on_the_page(self):
+        self.set_up_and_log_in()
+        good = {'name': 'home', 'title': 'My <b>Home', 'link': 'https://h.example.com', 'icon': '', 'timeout': '3', 'exclude': 'config/cache\n\n/logs/'}
+        self.assertEqual(self.save('save-app', **good).headers['Location'], '/app/home?saved')
+        o = web.core.Config(self.conf).stack('home').opts
+        self.assertEqual((o['title'], o['link'], o['timeout'], o['exclude']), ('My <b>Home', 'https://h.example.com', 180, ['config/cache', 'logs']))
+        page = self.ask('GET', '/app/home?saved').text
+        self.assertIn('data-fade><strong>Saved', page)
+        self.assertIn('My &lt;b&gt;Home', page)
+        for wrong in ({'link': 'javascript:alert(1)'}, {'icon': 'data:x'}, {'exclude': '../x'}, {'picture': 'eHg='}, {'name': 'nope'}):
+            self.assertIn(self.save('save-app', **good | wrong).status, (400, 404), wrong)
+        self.assertEqual(self.save('unmanage', name='home').status, 303)
+        self.assertEqual(self.ask('GET', '/app/home').status, 404)
+        self.assertIn('/do/manage', self.ask('GET', '/settings').text)
+        self.assertEqual(self.save('manage', name='home').status, 303)
+        self.assertEqual(self.ask('GET', '/app/home').status, 200)
+
+    def test_custom_icons(self):
+        self.set_up_and_log_in()
+        png = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + bytes([0, 0, 0, 128] * 2) + b'rest' * 5000
+        form = {'name': 'home', 'timeout': '3', 'picture': 'data:image/png;base64,' + web.base64.b64encode(png).decode()}
+        self.assertEqual(self.save('save-app', **form).status, 303)
+        icon = web.core.Config(self.conf).stack('home').opts['icon']
+        self.assertIn(icon, self.ask('GET', '/').text)
+        self.assertEqual(self.save('save-app', name='home', timeout='3').status, 303)
+        self.assertEqual(web.core.Config(self.conf).stack('home').opts['icon'], icon, 'saving something else keeps it')
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=20)
+        self.addCleanup(c.close)
+        c.request('GET', icon, headers={'Cookie': self.cookie})
+        a = c.getresponse()
+        self.assertEqual((a.headers['Content-Type'], a.read()), ('image/png', png))
+        self.assertEqual(self.ask('GET', '/icon/cloud').status, 404)
+        self.save('save-app', name='home', timeout='3', **{'no-icon': '1'})
+        self.assertEqual(web.core.Config(self.conf).stack('home').opts['icon'], '')
+        self.cookie = ''
+        self.assertIn('Log in', self.ask('GET', icon).text)
+
+    def test_activity_links_to_apps_and_can_show_problems_only(self):
+        self.set_up_and_log_in()
+        page = self.ask('GET', '/activity').text
+        self.assertIn('<a href="/app/photos">Photos</a>', page)
+        self.assertIn('aria-current="page">Activity', page)
+        page = self.ask('GET', '/activity?show=problems').text
+        self.assertIn('/app/music', page)
+        self.assertNotIn('/app/photos', page)
+
+    def test_a_finished_update_does_not_stay_on_the_page(self):
+        self.set_up_and_log_in()
+        job = web.Handler.job
+        job.proc = type('Done', (), {'returncode': 0, 'poll': lambda self: 0})()
+        job.args, job.started, job.ended = ['update', 'home'], int(time.time()), time.time()
+        self.cfg.record('home', 'updated', 'home 1 → 2')
+        self.assertIn('data-fade><strong>Home updated', self.ask('GET', '/').text)
+        self.assertEqual(self.save('dismiss').status, 303)
+        self.assertNotIn('Home updated', self.ask('GET', '/').text)
+        job.proc = type('Done', (), {'returncode': 0, 'poll': lambda self: 0})()
+        job.ended = time.time() - 31
+        self.assertNotIn('Home updated', self.ask('GET', '/').text)
+
+    def test_changing_the_password_ends_other_sessions(self):
+        self.set_up_and_log_in()
+        old = self.cookie
+        self.assertEqual(self.save('save-password', now='wrong', new='long enough now').status, 400)
+        a = self.save('save-password', now=demo.PASSWORD, new='long enough now')
+        self.assertEqual(a.status, 303)
+        self.assertIn('Log in', self.ask('GET', '/').text)
+        self.cookie = a.headers['Set-Cookie'].split(';')[0]
+        self.assertNotEqual(self.cookie, old)
+        self.assertIn('Settings</h1>', self.ask('GET', '/settings').text)
 
     def test_the_main_button_fits_the_app(self):
         self.set_up_and_log_in()

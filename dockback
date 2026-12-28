@@ -85,10 +85,31 @@ def write_json(path, data):
     os.close(fd)
 
 
+# What the web page may change. Folders, commands and addresses only come from the settings file.
+PAGE_SETTINGS = {'notify': {'mention', 'updates_file', 'alerts_file'}, 'web': {'timezone'}, 'defaults': {'timeout', 'keep'},
+                 'stacks': {'title', 'link', 'icon', 'timeout', 'exclude', 'enabled'}}
+
+
+def with_page_settings(raw, page):
+    """The settings file, with what was changed on the web page on top."""
+    out = dict(raw)
+    if 'min_free_gb' in page:
+        out['min_free_gb'] = page['min_free_gb']
+    for part in 'notify', 'web', 'defaults':
+        if changed := {k: v for k, v in page.get(part, {}).items() if k in PAGE_SETTINGS[part]}:
+            out[part] = raw.get(part, {}) | changed
+    for name, changed in page.get('stacks', {}).items():
+        out['stacks'] = out.get('stacks', {}) | {
+            name: raw.get('stacks', {}).get(name, {}) | {k: v for k, v in changed.items() if k in PAGE_SETTINGS['stacks']}}
+    return out
+
+
 class Config:
     def __init__(self, path):
         with open(path, 'rb') as f:
-            raw = tomllib.load(f)
+            raw = self.from_file = tomllib.load(f)
+        self.page_file = pathlib.Path(raw['copies_dir']) / 'settings.json'
+        raw = with_page_settings(raw, read_json(self.page_file, {}))
         unknown = set(raw) - {'stacks_dir', 'copies_dir', 'min_free_gb', 'status_file', 'notify', 'web', 'defaults', 'stacks'}
         if unknown:
             raise Problem(f'unknown settings in {path}: {", ".join(sorted(unknown))}')
@@ -170,10 +191,12 @@ def version(image):
 
 def version_of(c):
     """The version of an app, from what docker says about its image."""
-    label = (c['Config'].get('Labels') or {}).get('org.opencontainers.image.version')
+    labels = c['Config'].get('Labels') or {}
+    # an image built on Ubuntu inherits Ubuntu's own version when it doesn't set one
+    label = labels.get('org.opencontainers.image.version') if labels.get('org.opencontainers.image.ref.name') != 'ubuntu' else None
     env = dict(e.split('=', 1) for e in c['Config'].get('Env') or [] if '=' in e)
     own = next((v for k, v in env.items() if k.endswith('_VERSION') and
-                k[:-8].lower() in ' '.join(c.get('RepoTags') or []).lower()), None)
+                {'PG': 'postgres'}.get(k[:-8], k[:-8].lower()) in ' '.join(c.get('RepoTags') or []).lower()), None)
     return own or label or 'built ' + c['Created'][:10]
 
 
@@ -713,8 +736,8 @@ def updated_embed(fields):
 def waiting_embed(found, page=''):
     """'found' holds (app title, service, version in use, newest version, whether the page can install it)."""
     names = [f'{t} {a + 1}' if ours else f'{t} ({s} {b})' for t, s, a, b, ours in found]
-    fields = [field(f'{t}: {s}', f'`{a}` → `{b}`' + ('' if ours else ' (manual)')) for t, s, a, b, ours in found]
-    text = 'Major upgrade. Needs your approval.' if any(f[4] for f in found) else 'Major upgrade. Install it by hand.'
+    fields = [field(f'{t}: {s}', f'`{a}` → `{b}`' + ('' if ours else ' (by hand)')) for t, s, a, b, ours in found]
+    text = 'Major upgrade. Needs your approval.' if any(f[4] for f in found) else 'Dockback does not install this one. Nothing to do now.'
     return embed('Open Dockback' if page else 'Major upgrades', ORANGE, fields, text,
                  say=f'⏳ Update{"s" * (len(found) > 1)} pending: {", ".join(names)}', url=page)
 
@@ -1014,7 +1037,7 @@ def cmd_check(cfg, names):
 
 
 def cmd_list(cfg, names):
-    for name in names or sorted(d.name for d in cfg.copies.iterdir() if d.is_dir()):
+    for name in names or sorted(d.name for d in cfg.copies.iterdir() if d.is_dir() and d.name[0] != '.'):
         st = cfg.stack(name)
         for c in st.snapshots():
             print(name, c, ', '.join(f"{s} {version(st.tag(s, c))}" for s in st.info(c)['images']))

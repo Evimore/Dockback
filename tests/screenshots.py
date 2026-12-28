@@ -16,9 +16,9 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL = 'http://127.0.0.1:8098'
 SETS = {
-    'desktop-light': ['/', '/app/cloud'],
+    'desktop-light': ['/', '/app/cloud', '/activity', '/settings'],
     'desktop-dark': ['/', '/app/media'],
-    'phone-light': ['/', '/app/documents', '/upgrade/cloud/cloud', '/activity'],
+    'phone-light': ['/', '/app/cloud', '/upgrade/cloud/cloud', '/activity', '/settings'],
     'phone-dark': ['/', '/app/media'],
 }
 
@@ -30,7 +30,7 @@ def shoot(name, out):
         browser = p.chromium.launch()
         size = p.devices['iPhone 13'] if device == 'phone' else {'viewport': {'width': 1100, 'height': 760}, 'device_scale_factor': 2}
         size = {k: v for k, v in size.items() if k != 'default_browser_type'}
-        page = browser.new_context(**size, color_scheme=scheme).new_page()
+        page = browser.new_context(**size, color_scheme=scheme, reduced_motion='reduce').new_page()
         page.on('console', lambda m: problems.append(f'{name}: {m.text}') if m.type == 'error' else None)
         page.on('pageerror', lambda x: problems.append(f'{name}: {x}'))
         page.goto(URL)

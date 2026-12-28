@@ -53,7 +53,7 @@ sudo systemctl enable dockback-recover.service
 sudo systemctl enable --now dockback.timer
 ```
 
-It runs on Sundays at 05:00. Change that with `sudo systemctl edit dockback.timer`.
+It runs on Sundays at 05:00. Change that in the settings of the web page, or with `sudo systemctl edit dockback.timer`.
 For messages on Discord, fill in `[notify]` and see how they look with `sudo dockback test-message`:
 failures go to one channel, and routine results to another that you can set to "Only @mentions". Turn off any other
 automatic updater first, so that they don't work against each other.
@@ -61,7 +61,7 @@ automatic updater first, so that they don't work against each other.
 ## The web page
 
 From the page you can see every app and its version, check for updates (it also checks once a day), install them, approve major upgrades, roll back
-to a restore point, and pause an app. It's optional: everything also works from the command line.
+to a restore point, and pause an app. Its settings hold the schedule, restore points, Discord, and each app's name, address and icon. It's optional: everything also works from the command line.
 
 1. Fill in `[web]` in `/etc/dockback.toml`. `url` is the exact address you'll open.
 2. Point your reverse proxy or tunnel at `127.0.0.1:8099`. Use HTTPS, and pass the original `Host` on.
@@ -72,6 +72,12 @@ to a restore point, and pause an app. It's optional: everything also works from 
 **The page can change every app on the server, so don't put it on the open internet with only its password.** Keep it
 on your own network or VPN, or put a login such as Cloudflare Access or Authelia in front of it. Otherwise strangers can
 ask for setup links and lock you out for five minutes with wrong passwords.
+
+Settings changed on the page are kept in `settings.json` in `copies_dir` and win over `/etc/dockback.toml`. Folders, commands and
+the page's own address can only be set in the file.
+
+**Upgrades** lists every newer major version: those you approve on the page, and those that Dockback leaves to you, such as
+PostgreSQL, whose data has to be moved by hand. For PostgreSQL it also says how long your version gets security fixes.
 
 **Whoever can read the Discord channel for alerts can choose a new password**, because the links go there. Keep that
 channel to yourself, or leave `alerts_file` out and use `setup-link`.

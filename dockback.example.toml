@@ -1,4 +1,4 @@
-# Settings for Dockback. Copy to /etc/dockback.toml.
+# Settings for Dockback. Copy to /etc/dockback.toml. What you change on the web page wins over this file.
 
 stacks_dir = "/opt/stacks"            # one folder per app, each with its compose file
 copies_dir = "/var/lib/dockback"      # where restore points go; must be outside stacks_dir

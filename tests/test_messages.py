@@ -76,6 +76,10 @@ link = "https://some-app.example.com"
         self.assertIn('https://some-app.example.com', got[0][1]['embeds'][0]['fields'][0]['value'])
         self.assertEqual(got[4][1]['embeds'][0]['color'], dockback.RED)
 
+    def test_the_version_of_ubuntu_is_not_the_version_of_the_app(self):
+        image = {'Created': '2030-01-02T00:00', 'Config': {'Labels': {'org.opencontainers.image.version': '24.04', 'org.opencontainers.image.ref.name': 'ubuntu'}}}
+        self.assertEqual(dockback.version_of(image), 'built 2030-01-02')
+
 
 if __name__ == '__main__':
     unittest.main()

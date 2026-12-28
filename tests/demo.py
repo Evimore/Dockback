@@ -16,7 +16,7 @@ PASSWORD = 'demo-password'
 
 # folder: title, [(service, version, health)], what is new
 APPS = {
-    'cloud': ('Cloud', [('cloud', '30.0.4', 'healthy'), ('db', '16.4', 'healthy')], []),
+    'cloud': ('Cloud', [('cloud', '30.0.4', 'healthy'), ('cloud-db', '16.4', 'healthy')], []),
     'documents': ('Documents', [('documents', '2.14.1', 'healthy'), ('broker', '7.4.1', 'healthy')], ['documents']),
     'feeds': ('Feeds', [('feeds', '1.24.3', 'healthy')], []),
     'home': ('Home', [('home', '2030.1.2', 'healthy')], ['home']),
@@ -74,14 +74,15 @@ def build(tmp, port):
         stamps = [time.strftime('%Y-%m-%d_%H%M%S', time.localtime(now - days * 86400)) for days in (22, 8)]
         for s, version, health in services:
             tag = version.split('.')[0]
-            ref = f'example/{name}-{s}:{tag}'
+            ref = {'cloud-db': 'postgres', 'db': 'postgres', 'broker': 'redis'}.get(s, f'example/{name}-{s}') + f':{tag}'
             text += f'  {s}:\n    image: {ref}\n'
             key = f'{name}-{s}'
             old = [f'localhost/dockback/{name}-{s}:{stamp}' for stamp in stamps]
             env = [f'APP_MAJOR={tag}']
+            key_old = f'{key}-old'
             images.append({'Id': f'sha256:{key}', 'RepoTags': [ref], 'Created': '2030-01-01', 'Config': {
                 'Labels': {'org.opencontainers.image.version': version}, 'Env': env}})
-            images.append({'Id': f'sha256:{key}-old', 'RepoTags': old, 'Created': '2029-12-01', 'Config': {
+            images.append({'Id': f'sha256:{key_old}', 'RepoTags': old, 'Created': '2029-12-01', 'Config': {
                 'Labels': {'org.opencontainers.image.version': '.'.join([*version.split('.')[:-1], '0'])}, 'Env': env}})
             containers.append({'Id': key, 'Image': f'sha256:{key}', 'Mounts': [], 'Config': {'Image': ref, 'Labels': {
                 'com.docker.compose.project': name, 'com.docker.compose.service': s}},
@@ -96,13 +97,16 @@ def build(tmp, port):
     settings += 'watch = []\n'
     settings = settings.replace('[stacks.cloud]\n', '''[stacks.cloud]
 watch = [{ service = "cloud", image = "example/cloud:latest", env = "APP_MAJOR", upgrade = true },
-         { service = "db", image = "example/db:latest", env = "APP_MAJOR" }]
+         { service = "cloud-db", image = "example/db:latest", env = "APP_MAJOR" }]
 ''')
     (tmp / 'data.json').write_text(json.dumps({'containers': containers, 'images': images}))
     (tmp / 'bin').mkdir()
     (tmp / 'bin' / 'docker').write_text(FAKE_DOCKER.format(python=sys.executable, data=str(tmp / 'data.json')))
     (tmp / 'bin' / 'docker').chmod(0o755)
-    (tmp / 'bin' / 'systemctl').write_text(f'#!/bin/sh\necho @{int(now // 86400 + 3) * 86400 + 18000}\n')
+    (tmp / 'bin' / 'systemctl').write_text(f'''#!/bin/sh
+case "$*" in *TimersCalendar*) printf 'UnitFileState=enabled\\nTimersCalendar={{ OnCalendar=Sun *-*-* 05:00:00 ; next_elapse=x }}\\n';;
+show*) echo @{int(now // 86400 + 3) * 86400 + 18000};; esac
+''')
     (tmp / 'bin' / 'systemctl').chmod(0o755)
     (tmp / 'settings.toml').write_text(f'''stacks_dir = "{tmp}/stacks"
 copies_dir = "{copies}"
@@ -113,7 +117,7 @@ listen = ["127.0.0.1:{port}"]
     copies.mkdir(exist_ok=True)
     (copies / 'new.json').write_text(json.dumps({
         'time': int(now - 720), 'updates': {n: a[2] for n, a in APPS.items() if a[2]}, 'unknown': [],
-        'majors': {'cloud/cloud': {'have': 30, 'newest': 31, 'upgrade': True}, 'cloud/db': {'have': 16, 'newest': 17, 'upgrade': False}}}))
+        'majors': {'cloud/cloud': {'have': 30, 'newest': 31, 'upgrade': True}, 'cloud/cloud-db': {'have': 16, 'newest': 17, 'upgrade': False}}}))
     (copies / 'paused.json').write_text('["wiki"]')
     history = [(8.1, 'photos', 'updated', 'photos 1.120.0 → 1.121.0'), (8.1, 'home', 'updated', 'home 2030.1.0 → 2030.1.2'),
                (8, 'music', 'undone', 'music 0.54.1 → 0.55.0: music is unhealthy'),
