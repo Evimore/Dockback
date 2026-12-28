@@ -1,0 +1,30 @@
+name: Release
+
+# "Run workflow" on the Actions tab releases main as the version typed in, with one archive that
+# holds what `make install` needs, and its checksum.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, like 0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # makes the tag and the release
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the version and the branch
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::\"$VERSION\" isn't a version like 0.1.0"; exit 1; }
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::Releases are made from main"; exit 1; }
+      - uses: actions/checkout@v7
+      - run: make dist VERSION="$VERSION"
+      - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes build/*.tar.gz build/SHA256SUMS

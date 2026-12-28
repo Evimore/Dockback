@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Code check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run ruff==0.17.8 check
+      - run: systemd-analyze verify --man=no systemd/*.timer || true
+      - run: sh -n .claude/git-hooks/*
+
+  test:
+    name: Test (${{ matrix.case }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [Good, Broken, SharedImage, CrashLoop, PowerCut, Database]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update throwaway apps in real containers
+        run: sudo DOCKBACK_E2E=1 python3 -m unittest -v tests.test_e2e.${{ matrix.case }}
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks-action lists a pull request's commits through the API
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

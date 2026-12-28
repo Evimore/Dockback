@@ -1,0 +1,12 @@
+[Unit]
+Description=Undo a Docker Compose stack update that was cut off
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dockback recover
+
+[Install]
+WantedBy=multi-user.target

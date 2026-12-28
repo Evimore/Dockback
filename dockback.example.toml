@@ -1,0 +1,34 @@
+# Settings for Dockback. Copy to /etc/dockback.toml.
+
+stacks_dir = "/opt/stacks"            # one folder per app, each with its compose file
+copies_dir = "/var/lib/dockback"      # where copies go; must be outside stacks_dir
+min_free_gb = 10                      # never fill the disk further than this
+
+# Files that each hold one Discord webhook address. Leave them out for no messages.
+# Keep them readable by root only: anyone with the address can post.
+[notify]
+updates_file = "/etc/dockback/updates-webhook"   # what was updated
+alerts_file = "/etc/dockback/alerts-webhook"     # what failed
+
+# These apply to every app. The values shown are the ones used when you leave them out.
+[defaults]
+data = ["."]          # folders to copy, relative to the app's folder; its Docker volumes are always copied
+exclude = []          # folders inside those that can be left out, such as caches
+timeout = 300         # seconds an updated app gets to become healthy
+settle = 30           # seconds an app without a health check must stay up
+stop_timeout = 60     # seconds an app gets to shut down cleanly
+keep = 3              # copies to keep for each app
+enabled = true        # false: never touch it
+
+# Settings for one app go under its folder name.
+[stacks.media-server]
+exclude = ["config/cache", "config/transcodes"]
+
+[stacks.backup-tool]
+busy = "pgrep -x restic"     # skip this time if the command succeeds
+
+[stacks.cloud]
+timeout = 1200
+# Tell me when a bigger version is out than the tag in the compose file follows.
+# "env" is the variable inside the image that holds its version.
+watch = [{ service = "db", image = "postgres:alpine", env = "PG_MAJOR" }]

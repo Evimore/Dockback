@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Docker Compose stacks every Sunday morning
+
+[Timer]
+# Change the time with: systemctl edit dockback.timer
+OnCalendar=Sun 05:00
+
+[Install]
+WantedBy=timers.target

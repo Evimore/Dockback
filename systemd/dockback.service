@@ -1,0 +1,11 @@
+[Unit]
+Description=Update Docker Compose stacks, and undo updates that fail
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dockback update
+Nice=10
+IOSchedulingClass=idle

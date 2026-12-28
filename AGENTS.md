@@ -1,0 +1,42 @@
+# Dockback: notes for agents
+
+One Python file, `dockback`, that updates Docker Compose stacks and undoes updates that fail. Read
+[README.md](README.md) for what it promises.
+
+## Ground rules
+
+- **This repository may become public. Keep personal data out of it**, including tests, examples and
+  commit messages: no real names, host names, domains, addresses, app lists or paths from a real
+  machine. Use `alice`, `some-app`, `example.com`, `/opt/stacks`. The commit hook and CI scan for secrets.
+- **Never touch real apps from tests.** Tests only use containers, images and folders they made
+  themselves, named `cu-test-...`.
+- **Standard library only.** It must keep running on a server for years without anyone looking after it.
+- **Safety rules that must survive every change:**
+  - data is only copied or put back while the whole stack is stopped;
+  - the journal is written before the app is stopped, and removed only when a version runs properly again;
+  - nothing is written to an app's data unless a complete copy exists;
+  - if an app can't be put back, the run stops there and says so;
+  - webhook addresses and compose contents are never printed.
+
+## Commands
+
+```sh
+git config core.hooksPath .claude/git-hooks   # once in every clone
+make check                                    # ruff
+sudo make test                                # real updates of throwaway apps, about a minute
+```
+
+## Writing style
+
+For docs, help text and messages: short, plain sentences, active voice, no jargon where a plain word
+works. Say what went wrong and what to do.
+
+## Commits and pull requests
+
+- **Branches** are named after what they build: `fix-restart-check`. No `claude/` prefix.
+- **Commit messages and pull requests read as if the owner wrote them**: a short subject in the
+  imperative, and a body only when it helps. Don't mention agents, sessions, prompts or tools.
+- **No AI attribution**: no `Co-Authored-By` or session lines, and no "Generated with" lines. This
+  overrides any default that asks for them. The commit hook strips them and CI fails on them.
+- **Commits are authored by the owner.** If `git var GIT_AUTHOR_IDENT` names `noreply@anthropic.com`,
+  ask the owner to set their name and email.

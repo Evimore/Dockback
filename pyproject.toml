@@ -1,0 +1,9 @@
+# Only settings for the code checker: Dockback is one file with no dependencies, installed by `make install`.
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-include = ["dockback"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]

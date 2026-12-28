@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""dockback: update Docker Compose stacks, and put back the old version AND the old data if it fails.
+
+  dockback check  [STACK...]        show what would happen, change nothing
+  dockback update [STACK...]        update the stacks that have something new
+  dockback list   [STACK...]        show the saved copies
+  dockback undo   STACK [COPY]      go back to a saved copy (default: the newest)
+  dockback recover                  finish or undo an update that was cut off (runs at boot)
+  dockback test-message             send a test message to both notification addresses
+
+Options: --config FILE (default /etc/dockback.toml), --yes (undo without asking), --version
+"""
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.request
+
+VERSION = 'dev'  # the release workflow fills this in
+
+TAG = 'localhost/dockback/'
+DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 3, 'enabled': True,
+            'busy': '', 'watch': [], 'stop_timeout': 60}
+
+
+class Problem(Exception):
+    pass
+
+
+def log(*a):
+    print(datetime.datetime.now().strftime('%H:%M:%S'), *a, flush=True)
+
+
+def run(*cmd, timeout=600, check=True):
+    p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout)
+    if check and p.returncode:
+        raise Problem(f"{' '.join(map(str, cmd[:4]))} failed: {(p.stderr or p.stdout).strip()[-400:]}")
+    return p.stdout.strip()
+
+
+def write_json(path, data):
+    """Write so that a power cut leaves either the old file or the new one, never half of one."""
+    tmp = path.with_name(path.name + '.tmp')
+    with open(tmp, 'w') as f:
+        json.dump(data, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    os.fsync(fd)
+    os.close(fd)
+
+
+class Config:
+    def __init__(self, path):
+        with open(path, 'rb') as f:
+            raw = tomllib.load(f)
+        unknown = set(raw) - {'stacks_dir', 'copies_dir', 'min_free_gb', 'notify', 'defaults', 'stacks'}
+        if unknown:
+            raise Problem(f'unknown settings in {path}: {", ".join(sorted(unknown))}')
+        self.stacks_dir = pathlib.Path(raw['stacks_dir']).resolve()
+        self.copies = pathlib.Path(raw['copies_dir'])
+        self.min_free = raw.get('min_free_gb', 10) * 10**9
+        self.notify = raw.get('notify', {})
+        self.defaults = DEFAULTS | raw.get('defaults', {})
+        self.raw = raw.get('stacks', {})
+        for name, s in [('defaults', self.defaults), *self.raw.items()]:
+            bad = set(s) - set(DEFAULTS)
+            if bad:
+                raise Problem(f'unknown settings for {name}: {", ".join(sorted(bad))}')
+        if self.defaults['keep'] < 1:
+            raise Problem('keep must be at least 1')
+        if self.copies.resolve().is_relative_to(self.stacks_dir):
+            raise Problem('copies_dir must be outside stacks_dir')
+        self.copies.mkdir(parents=True, exist_ok=True)
+        self.copies.chmod(0o700)  # copies hold the apps' passwords
+        self.journal = self.copies / 'in-progress.json'
+        self.state_file = self.copies / 'state.json'
+
+    def stack(self, name):
+        for ext in ('compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-compose.yaml'):
+            f = self.stacks_dir / name / ext
+            if f.is_file():
+                return Stack(self, name, f, self.defaults | self.raw.get(name, {}))
+        raise Problem(f'no compose file for {name} in {self.stacks_dir}')
+
+    def names(self):
+        return sorted(d.name for d in self.stacks_dir.iterdir() if d.is_dir() and any(d.glob('*compose.y*ml')))
+
+    def state(self):
+        return json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+
+
+def image_id(ref):
+    return run('docker', 'image', 'inspect', '-f', '{{.Id}}', ref, check=False) or None
+
+
+def version(image):
+    try:
+        c = json.loads(run('docker', 'image', 'inspect', image))[0]
+    except Problem:
+        return 'unknown'
+    label = (c['Config'].get('Labels') or {}).get('org.opencontainers.image.version')
+    env = dict(e.split('=', 1) for e in c['Config'].get('Env') or [] if '=' in e)
+    own = next((v for k, v in env.items() if k.endswith('_VERSION') and
+                k[:-8].lower() in ' '.join(c.get('RepoTags') or []).lower()), None)
+    return own or label or 'built ' + c['Created'][:10]
+
+
+class Stack:
+    def __init__(self, cfg, name, file, opts):
+        self.cfg, self.name, self.file, self.opts = cfg, name, file, opts
+        self.dir = file.parent
+        self.copies = cfg.copies / name
+
+    def compose(self, *args, **kw):
+        return run('docker', 'compose', '-p', self.name, '-f', self.file, *args, **kw)
+
+    def services(self):
+        """Services that can get a newer image: not built here and not pinned to one exact image."""
+        c = json.loads(self.compose('config', '--format', 'json'))
+        return {k: v['image'] for k, v in c['services'].items() if v.get('image') and not v.get('build') and '@' not in v['image']}
+
+    def containers(self):
+        ids = run('docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project={self.name}').split()
+        return json.loads(run('docker', 'inspect', *ids)) if ids else []
+
+    def running(self):
+        return {c['Config']['Labels']['com.docker.compose.service']: c for c in self.containers() if c['State']['Running']}
+
+    def sources(self):
+        """What gets copied: the configured folders, plus every Docker volume the stack uses."""
+        out = {}
+        for i, d in enumerate(self.opts['data']):
+            p = (self.dir / d).resolve()
+            if not p.is_dir():
+                raise Problem(f'data folder {p} does not exist')
+            if p == pathlib.Path('/') or p == self.cfg.stacks_dir:
+                raise Problem(f'refusing to copy {p}')
+            out[f'dir{i}'] = str(p)
+        for c in self.containers():
+            for m in c['Mounts']:
+                if m['Type'] == 'volume' and m.get('Driver') == 'local' and m['Source'].endswith('/_data'):
+                    out['vol-' + m['Name']] = m['Source']
+        return out
+
+    def not_copied(self):
+        """Writable folders the stack uses that are not part of the copy."""
+        have = [pathlib.Path(p) for p in self.sources().values()]
+        return sorted({m['Source'] for c in self.containers() for m in c['Mounts'] if m['Type'] == 'bind' and m['RW']
+                       and pathlib.Path(m['Source']).is_dir()
+                       and not any(pathlib.Path(m['Source']).is_relative_to(h) for h in have)})
+
+    def excludes(self):
+        return [f'--exclude=/{e.strip("/")}' for e in self.opts['exclude']]
+
+    def wait(self, wanted):
+        """Wait until every service that ran before runs again, is healthy, and stays that way."""
+        end, good_since = time.monotonic() + self.opts['timeout'], None
+        why = 'nothing started'
+        while time.monotonic() < end:
+            now, why, checked = self.running(), None, True
+            for s in wanted:
+                c = now.get(s)
+                h = c and (c['State'].get('Health') or {}).get('Status')
+                if not c:
+                    why = f'{s} is not running'
+                elif c['State'].get('Restarting'):  # Docker calls a crashing container "running" too
+                    why = f'{s} keeps crashing'
+                elif h and h != 'healthy':
+                    why = f'{s} is {h}'  # not final: a long database upgrade can look unhealthy for a while
+                elif not h:
+                    checked = False
+            ident = {s: (c['Id'], c['State']['StartedAt']) for s, c in now.items() if s in wanted}
+            if why or (good_since and good_since[1] != ident):
+                good_since = None  # missing, starting, or restarted since the last look
+            if not why:
+                good_since = good_since or (time.monotonic(), ident)
+                if time.monotonic() - good_since[0] >= (5 if checked else self.opts['settle']):
+                    return None
+            time.sleep(1)
+        return why or 'it kept restarting'
+
+    # --- copies
+
+    def snapshots(self):
+        if not self.copies.is_dir():
+            return []
+        return sorted(d.name for d in self.copies.iterdir() if (d / 'copy.json').is_file())
+
+    def sync(self, src, dst, *extra):
+        dst = pathlib.Path(dst)
+        dst.mkdir(parents=True, exist_ok=True)
+        run('rsync', '-aHAXx', '--numeric-ids', '--delete', '--checksum', *self.excludes(), *extra, f'{src}/', f'{dst}/',
+            timeout=3 * 3600)
+
+    def copy(self, stamp, images, wanted):
+        """Copy the data of the stopped stack. Files that did not change share disk space with the last copy."""
+        last, target, sources = self.snapshots()[-1:], self.copies / stamp, self.sources()
+        for key, src in sources.items():
+            link = self.copies / last[0] / key if last else None
+            self.sync(src, target / key, *([f'--link-dest={link}'] if link and link.is_dir() else []))
+        run('sync', '-f', target)
+        write_json(target / 'copy.json', {'sources': sources, 'images': images, 'wanted': wanted,
+                                          'exclude': self.opts['exclude']})
+
+    def info(self, stamp):
+        return json.loads((self.copies / stamp / 'copy.json').read_text())
+
+    def restore(self, stamp):
+        info = self.info(stamp)
+        self.opts = self.opts | {'exclude': info['exclude']}  # leave alone what the copy never had
+        for key in info['sources']:
+            if not (self.copies / stamp / key).is_dir():
+                raise Problem(f'the copy {stamp} is incomplete')
+        for key, src in info['sources'].items():
+            self.sync(self.copies / stamp / key, src)
+
+    def prune(self):
+        for old in self.snapshots()[:-self.opts['keep']]:
+            for svc in self.info(old)['images']:
+                run('docker', 'rmi', self.tag(svc, old), check=False)
+            shutil.rmtree(self.copies / old)
+
+    def tag(self, service, stamp):
+        return f'{TAG}{self.name}-{service}:{stamp}'.lower()
+
+    # --- update and undo
+
+    def busy(self):
+        b = self.opts['busy']
+        return bool(b) and subprocess.run(b, shell=True, capture_output=True, timeout=60).returncode == 0
+
+    def up(self, wanted):
+        """Start the services that ran before, and what they depend on. Services that were off stay off."""
+        self.compose('up', '-d', '--pull', 'never', *wanted, timeout=self.opts['timeout'] + 300)
+
+    def start_old(self, images, stamp, wanted):
+        """Point each image name back at the old image and start the stack with it."""
+        for svc, i in images.items():
+            run('docker', 'tag', self.tag(svc, stamp), i['ref'])
+        self.up(wanted)
+
+    def update(self):
+        """Returns (result, details), result being one of: same, skipped, updated, undone."""
+        before = self.running()
+        refs = self.services()
+        images = {s: {'ref': refs[s], 'id': c['Image']} for s, c in before.items() if s in refs}
+        if not images:
+            return 'skipped', 'it is not running'
+        sick = [s for s, c in before.items() if c['State'].get('Restarting') or
+                (c['State'].get('Health') or {}).get('Status') == 'unhealthy']
+        if sick:
+            return 'skipped', f'{", ".join(sick)} was already unhealthy or crashing'
+        if self.busy():
+            return 'skipped', 'it was busy'
+        stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
+        for s, i in images.items():
+            run('docker', 'tag', i['id'], self.tag(s, stamp))
+        keep_tags = False
+        try:
+            self.compose('pull', '-q', *images, timeout=3600)
+            new = {s: image_id(i['ref']) for s, i in images.items()}
+            changed = [s for s in images if new[s] != images[s]['id']]
+            if not changed:
+                return 'same', ''
+            bad = self.cfg.state().get('failed', {}).get(self.name, [])
+            if any(new[s] in bad for s in changed):
+                self.point_back(images)
+                return 'skipped', 'the newest version is one that already failed or was undone here'
+            size = sum(int(run('du', '-sxB1', p, timeout=1800).split()[0]) for p in self.sources().values())
+            if shutil.disk_usage(self.cfg.copies).free < size + self.cfg.min_free:
+                self.point_back(images)
+                return 'skipped', 'there is not enough free space for a copy of its data'
+            text = ', '.join(f"{s} {version(images[s]['id'])} → {version(new[s])}" for s in changed)
+            keep_tags = True
+            self.swap(stamp, images, new, sorted(before))
+            self.prune()
+            return 'updated', text
+        except Undone as e:
+            self.prune()
+            return 'undone', f'{text}: {e}'
+        except BaseException:
+            if not self.cfg.journal.exists():
+                self.point_back(images)
+            raise
+        finally:
+            if not keep_tags:
+                for s in images:
+                    run('docker', 'rmi', self.tag(s, stamp), check=False)
+
+    def point_back(self, images):
+        for i in images.values():
+            run('docker', 'tag', i['id'], i['ref'], check=False)
+
+    def swap(self, stamp, images, new, wanted):
+        job = {'stack': self.name, 'copy': stamp, 'images': images, 'new': new, 'wanted': wanted}
+        write_json(self.cfg.journal, job)
+        started = False
+        try:
+            log(f'{self.name}: stopping and copying')
+            self.compose('stop', '-t', self.opts['stop_timeout'], timeout=self.opts['stop_timeout'] * 5 + 60)
+            if self.running():
+                raise Problem('it did not stop')
+            self.copy(stamp, images, wanted)
+            log(f'{self.name}: starting the new version')
+            started = True
+            self.up(wanted)
+            why = self.wait(wanted)
+            if why:
+                raise Problem(why)
+        except Exception as e:
+            log(f'{self.name}: {e}. Putting the old version and data back')
+            if started:  # otherwise the new version never ran, so it is not to blame
+                self.mark_failed([i for s, i in new.items() if i != images[s]['id']])
+            self.roll_back(job)
+            raise Undone(str(e)) from e
+        self.cfg.journal.unlink()
+
+    def roll_back(self, job):
+        """Used after a failed update and after a power cut. The journal stays until the old version runs again."""
+        self.compose('stop', '-t', self.opts['stop_timeout'], check=False)
+        copy = self.copies / job['copy']
+        complete = (copy / 'copy.json').exists()
+        if complete:
+            if self.running():
+                raise Problem('the new version did not stop, so the old data was not put back')
+            self.restore(job['copy'])
+        self.start_old(job['images'], job['copy'], job['wanted'])
+        why = self.wait(job['wanted'])
+        if why:
+            raise Problem(f'the old version did not come back properly: {why}')
+        self.cfg.journal.unlink()
+        if not complete and copy.is_dir():  # cut off while copying: the app's own data was never touched
+            shutil.rmtree(copy)
+
+    def mark_failed(self, ids):
+        state = self.cfg.state()
+        failed = state.setdefault('failed', {})
+        failed[self.name] = (failed.get(self.name, []) + ids)[-10:]
+        write_json(self.cfg.state_file, state)
+
+    def undo(self, stamp):
+        """Go back to a copy. The current data is copied first, so an undo can be undone too."""
+        target = self.info(stamp)
+        now = self.running() or {c['Config']['Labels']['com.docker.compose.service']: c for c in self.containers()}
+        refs = self.services()
+        current = {s: {'ref': refs[s], 'id': c['Image']} for s, c in now.items() if s in refs}
+        safety = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
+        for s, i in current.items():
+            run('docker', 'tag', i['id'], self.tag(s, safety))
+        for s in target['images']:
+            if not image_id(self.tag(s, stamp)):
+                raise Problem(f'the saved image for {s} is gone')
+        job = {'stack': self.name, 'copy': safety, 'images': current, 'new': {s: i['id'] for s, i in current.items()},
+               'wanted': sorted(now)}
+        write_json(self.cfg.journal, job)
+        try:
+            self.compose('stop', '-t', self.opts['stop_timeout'])
+            self.copy(safety, current, job['wanted'])
+            self.restore(stamp)
+            self.start_old(target['images'], stamp, target['wanted'])
+            why = self.wait(target['wanted'])
+            if why:
+                raise Problem(why)
+        except Exception as e:
+            self.roll_back(job)
+            raise Problem(f'could not go back to {stamp} ({e}), so everything is as it was before') from e
+        self.cfg.journal.unlink()
+        self.mark_failed([i['id'] for s, i in current.items() if i['id'] != target['images'].get(s, {}).get('id')])
+        return safety
+
+
+class Undone(Exception):
+    pass
+
+
+# --- bigger versions that wait for a person
+
+def newer_majors(cfg, stacks):
+    """For each 'watch' entry, say once when an image outside the tag in use has a bigger major version."""
+    out, state = [], cfg.state()
+    told = state.setdefault('told', {})
+    for st in stacks:
+        for w in st.opts['watch']:
+            try:
+                cur = next((c for s, c in st.running().items() if s == w['service']), None)
+                have = dict(e.split('=', 1) for e in json.loads(run('docker', 'image', 'inspect', cur['Image']))[0]['Config']['Env'])
+                info = json.loads(run('docker', 'buildx', 'imagetools', 'inspect', w['image'], '--format', '{{json .Image}}', timeout=60))
+                info = info if 'config' in info else next(v for k, v in info.items() if k == 'linux/amd64')
+                new = dict(e.split('=', 1) for e in info['config']['Env'])
+                a, b = (int(re.match(r'\d+', x[w['env']])[0]) for x in (have, new))
+                key = f"{st.name}/{w['service']}"
+                if b > a and told.get(key) != b:
+                    out.append(f"{key}: version {b} is out, you have {a}")
+                    told[key] = b
+            except Exception as e:
+                out.append(f"{st.name}/{w.get('service')}: could not check for a bigger version ({type(e).__name__})")
+    write_json(cfg.state_file, state)
+    return out
+
+
+def send(cfg, kind, text):
+    """Post to a Discord-style webhook. The address is read from a file, so it is not in the settings."""
+    f = cfg.notify.get(kind + '_file')
+    if not f:
+        return
+    try:
+        url = pathlib.Path(f).read_text().strip()
+        while text:
+            cut = len(text) if len(text) <= 1900 else max(text.rfind('\n', 0, 1900), 0) or 1900
+            part, text = text[:cut], text[cut:].lstrip('\n')
+            req = urllib.request.Request(url, json.dumps({'content': part}).encode(),
+                                         {'Content-Type': 'application/json', 'User-Agent': 'dockback'})
+            urllib.request.urlopen(req, timeout=20).read()
+    except Exception as e:
+        log(f'could not send the {kind} message: {type(e).__name__}')
+
+
+@contextlib.contextmanager
+def lock(cfg):
+    with open(cfg.copies / '.lock', 'w') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem('another dockback is already running') from None
+        yield
+
+
+def recover(cfg):
+    if not cfg.journal.exists():
+        return
+    job = json.loads(cfg.journal.read_text())
+    st = cfg.stack(job['stack'])
+    log(f"{st.name}: an update was cut off, putting the old version back")
+    st.roll_back(job)
+    send(cfg, 'alerts', f'**{st.name}**: an update was cut off, so I put the old version and data back. It is running.')
+
+
+def cmd_update(cfg, names):
+    recover(cfg)
+    done, alerts, stacks = [], [], []
+    for name in names or cfg.names():
+        try:
+            st = cfg.stack(name)
+            if not st.opts['enabled']:
+                if names:
+                    log(f'{name}: turned off in the settings')
+                continue
+            stacks.append(st)
+            result, text = st.update()
+        except Exception as e:
+            result, text = 'error', str(e)
+        log(f'{name}: {result} {text}')
+        if result == 'updated':
+            done.append(f'- {name}: {text}')
+        elif result == 'undone':
+            alerts.append(f'- **{name}** failed to update, so I put the old version and data back. It is running.\n  {text}')
+        elif result == 'error':
+            alerts.append(f'- **{name}**: {text}')
+        elif result == 'skipped' and text != 'it is not running':
+            done.append(f'- {name}: not updated, because {text}')
+        if cfg.journal.exists():
+            alerts.append('I stopped here, because that app needs a person. The other apps were not touched.')
+            break
+    else:
+        waiting = newer_majors(cfg, stacks)
+        if waiting:
+            done += ['', 'Bigger versions that wait for you:'] + ['- ' + w for w in waiting]
+    if alerts:
+        send(cfg, 'alerts', '**App updates need a look**\n' + '\n'.join(alerts))
+    if done or not names:
+        send(cfg, 'updates', '**App updates**\n' + ('\n'.join(done).strip() or 'Everything was already up to date.'))
+    return 1 if alerts else 0
+
+
+def cmd_check(cfg, names):
+    for name in names or cfg.names():
+        try:
+            st = cfg.stack(name)
+            if not st.opts['enabled']:
+                print(f'{name}: turned off in the settings')
+                continue
+            run_now = st.running()
+            if not run_now:
+                print(f'{name}: not running, would be skipped')
+                continue
+            print(name)
+            for s, ref in st.services().items():
+                c = run_now.get(s)
+                hc = 'has a health check' if c and c['State'].get('Health') else 'NO health check, only checked for staying up'
+                print(f'  {s}: {ref} ({version(c["Image"]) if c else "not running"}), {hc}')
+            print('  copies:', ', '.join(st.sources().values()), *(['except', ', '.join(st.opts['exclude'])] if st.opts['exclude'] else []))
+            if st.not_copied():
+                print('  NOT copied:', ', '.join(st.not_copied()))
+        except Exception as e:
+            print(f'{name}: PROBLEM: {e}')
+
+
+def cmd_list(cfg, names):
+    for name in names or sorted(d.name for d in cfg.copies.iterdir() if d.is_dir()):
+        st = cfg.stack(name)
+        for c in st.snapshots():
+            print(name, c, ', '.join(f"{s} {version(st.tag(s, c))}" for s in st.info(c)['images']))
+
+
+def main(argv):
+    conf, yes = '/etc/dockback.toml', False
+    args = []
+    it = iter(argv)
+    for a in it:
+        if a == '--config':
+            conf = next(it, '')
+        elif a == '--yes':
+            yes = True
+        elif a == '--version':
+            print('dockback', VERSION)
+            return 0
+        elif a.startswith('-'):
+            sys.exit(__doc__)
+        else:
+            args.append(a)
+    if not args:
+        sys.exit(__doc__)
+    cmd, names = args[0], args[1:]
+    cfg = Config(conf)
+    if cmd == 'check':
+        cmd_check(cfg, names)
+    elif cmd == 'list':
+        cmd_list(cfg, names)
+    elif cmd == 'test-message':
+        for kind in ('updates', 'alerts'):
+            send(cfg, kind, f'dockback test message ({kind}). Nothing is wrong.')
+    elif cmd in ('update', 'undo', 'recover'):
+        with lock(cfg):
+            if cmd == 'update':
+                return cmd_update(cfg, names)
+            if cmd == 'recover':
+                try:
+                    recover(cfg)
+                except Exception as e:
+                    send(cfg, 'alerts', f'**App updates need a look**\nAn update was cut off and could not be undone: {e}')
+                    raise
+                return 0
+            if not names:
+                sys.exit(__doc__)
+            recover(cfg)
+            st = cfg.stack(names[0])
+            copies = st.snapshots()
+            stamp = names[1] if len(names) > 1 else (copies[-1] if copies else None)
+            if stamp not in copies:
+                raise Problem(f'no such copy for {st.name}. Available: {", ".join(copies) or "none"}')
+            print(f'{st.name} goes back to {stamp}. Anything it saved since then is replaced, but copied first.')
+            if not yes and input('Type yes to continue: ').strip().lower() != 'yes':
+                return 1
+            print(f'Done. To reverse this: dockback undo {st.name} {st.undo(stamp)}')
+    else:
+        sys.exit(__doc__)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit('dockback: stopped. If an update was under way, "dockback recover" puts the old version back.')
+    except (Problem, OSError, KeyError, tomllib.TOMLDecodeError, subprocess.TimeoutExpired) as e:
+        sys.exit(f'dockback: {e}')

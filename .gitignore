@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# release output
+/build/
+
+# real settings and secrets never belong here; only the example does
+*.toml
+!dockback.example.toml
+!pyproject.toml
+.env
+*.log
+CLAUDE.local.md
+
+# editors
+.idea/
+.vscode/
+*.swp

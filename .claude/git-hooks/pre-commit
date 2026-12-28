@@ -1,0 +1,20 @@
+#!/bin/sh
+# Refuses a commit that would publish something private:
+# - anything gitleaks recognizes as a password or key;
+# - any word listed in .git/info/private-words, one per line. That file stays on your machine: put
+#   your name, domain, host names and addresses in it.
+set -eu
+words=$(git rev-parse --git-common-dir)/info/private-words
+if [ -s "$words" ]; then
+	if git diff --cached -U0 | grep '^+' | grep -qiF -f "$words" ||
+		git diff --cached --name-only | grep -qiF -f "$words"; then
+		echo "This commit contains a word from $words:" >&2
+		git diff --cached -U0 | grep '^+' | grep -niF -f "$words" >&2 || true
+		exit 1
+	fi
+fi
+if command -v gitleaks >/dev/null; then
+	gitleaks git --staged --redact --no-banner --log-level warn .
+else
+	echo "pre-commit: gitleaks is not installed here, so only CI will scan for passwords and keys" >&2
+fi
