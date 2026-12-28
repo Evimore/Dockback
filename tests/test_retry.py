@@ -84,6 +84,14 @@ class Retry(unittest.TestCase):
         self.run_it('update')
         self.assertEqual(self.sent, quiet, 'an answer starts the week again')
 
+    def test_a_skipped_app_is_not_followed_by_no_new_updates(self):
+        real = dockback.Stack.update
+        dockback.Stack.update = lambda st, *a: ('skipped', dockback.NO_SPACE) if st.name == 'one' else real(st, *a)
+        self.addCleanup(setattr, dockback.Stack, 'update', real)
+        self.refusals = {'two': 1}
+        self.run_it('--retry', 'update')
+        self.assertEqual(self.sent, ['@⚠️ Update skipped: one. Not enough disk space.'])
+
     def test_upgrades_are_said_once_in_the_same_message_and_mention_nobody(self):
         found = [[('Two', 'two-db', 15, 19, False), ('One', 'one', 35, 37, True)], []]
         real = dockback.newer_majors

@@ -1456,7 +1456,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
         send(cfg, 'updates', embed(f'⏭️ {len(skipped)} skipped ⏭️', GRAY, skipped, say=f'⚠️ Update{"s" * (len(tight) > 1)} skipped: {", ".join(tight)}. Not enough disk space.' if tight else ''),
              mention=bool(tight))
     send(cfg, 'alerts', *alerts)
-    return int(bool(alerts or left and names)), left, held, bool(done or alerts)
+    return int(bool(alerts or left and names)), left, held, bool(done or alerts or skipped)
 
 
 def cmd_undo(cfg, names, yes):

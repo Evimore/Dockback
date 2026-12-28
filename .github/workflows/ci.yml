@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [Good, Broken, BigVersion, LookAndPause, SharedImage, CrashLoop, PowerCut, Database]
+        case: [Good, Broken, BigVersion, FullDisk, LookAndPause, SharedImage, CrashLoop, PowerCut, Database]
     steps:
       - uses: actions/checkout@v7
       - name: Update throwaway apps in real containers

@@ -9,7 +9,7 @@ check:
 
 # Needs Docker and root; runs the independent tests side by side.
 test:
-	printf '%s\n' Good Broken BigVersion LookAndPause SharedImage CrashLoop PowerCut Database | \
+	printf '%s\n' Good Broken BigVersion FullDisk LookAndPause SharedImage CrashLoop PowerCut Database | \
 		DOCKBACK_E2E=1 xargs -P 6 -I{} python3 -B -m unittest tests.test_e2e.{}
 
 # The same in a Docker of its own, so that whatever watches this machine's containers doesn't raise alarms.
