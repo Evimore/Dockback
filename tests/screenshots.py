@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL = 'http://127.0.0.1:8098'
 SETS = {
-    'desktop-light': ['/', '/app/home'],
+    'desktop-light': ['/', '/app/cloud'],
     'desktop-dark': ['/', '/app/media'],
     'phone-light': ['/', '/app/documents', '/upgrade/cloud/cloud', '/activity'],
     'phone-dark': ['/', '/app/media'],

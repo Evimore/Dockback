@@ -291,6 +291,16 @@ class Web(unittest.TestCase):
         with web.core.lock(cfg, 'look'):
             pass  # a missing folder must not stop anything
 
+    def test_major_upgrades_are_shown_with_their_app(self):
+        self.set_up_and_log_in()
+        home, app = self.ask('GET', '/').text, self.ask('GET', '/app/cloud').text
+        self.assertIn('>Upgrade pending</span>', home)
+        self.assertIn('<a href="/upgrade/cloud/cloud">Review Cloud 31</a>', home)
+        self.assertNotIn('Version 17', home, 'one that is done by hand is only on the page of its app')
+        self.assertIn('Needs your approval', app)
+        self.assertIn('16.4 · Version 17 is a manual upgrade', app)
+        self.assertNotIn('Major upgrade<', self.ask('GET', '/app/home').text)
+
     def test_the_main_button_fits_the_app(self):
         self.set_up_and_log_in()
         for name, text, action in (('home', 'Update', 'update'), ('music', 'Retry update', 'again'), ('notes', 'Check for updates', 'look')):

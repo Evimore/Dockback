@@ -290,6 +290,10 @@ def overview(cfg):
         parts.sort(key=lambda p: (p['service'] != name, name not in p['image'], p['service']))
         on = any(p['on'] for p in parts)
         sick = next((p for p in parts if p['kind'] == 'bad'), None)
+        majors = {k.partition('/')[2]: m for k, m in new.get('majors', {}).items() if k.partition('/')[0] == name}
+        for part in parts:
+            m = majors.get(part['service'])
+            part['manual'] = m['newest'] if m and not m['upgrade'] else None
         news, result = new.get('updates', {}).get(name), last.get(name, {}).get('result')
         if sick:
             word, kind = sick['word'], 'bad'
@@ -303,6 +307,8 @@ def overview(cfg):
             word, kind = 'Rolled back', ''  # to update again takes a click on its own page
         elif news:
             word, kind = 'Update available', 'warn'
+        elif any(m['upgrade'] for m in majors.values()):
+            word, kind = 'Upgrade pending', 'warn'
         else:
             word, kind = ('Up to date', 'go') if new.get('time') and name not in new.get('unknown', []) else ('Not checked', '')
         out.append({'name': name, 'title': st.title, 'link': st.opts['link'], 'icon': st.opts['icon'], 'parts': parts, 'on': on,
@@ -455,21 +461,26 @@ class Page:
         img = f'<img src="{e(app["icon"])}" alt="" data-letter="{letter}" loading="lazy">' if app['icon'] else letter
         return f'<div class="pic" aria-hidden="true">{img}</div>'
 
-    def majors(self, only=None):
-        rows, names = '', self.cfg.names()
+    def upgrades(self, only=None):
+        """Major upgrades that wait for approval, as (app, service, version in use, next, newest). The others are done by hand."""
+        names = self.cfg.names()
         for key, m in sorted(core.read_json(self.cfg.new_file, {}).get('majors', {}).items()):
             name, _, service = key.partition('/')
-            if only not in (None, name) or name not in names:
-                continue
-            st = self.cfg.stack(name)
-            what = st.title if service == name else f'{st.title}: {service}'
-            if m['upgrade']:
-                text = f'{m["have"]} → {m["have"] + 1}' + (f' (latest {m["newest"]})' if m['newest'] > m['have'] + 1 else '')
-                side = f'<a class="button" href="/upgrade/{e(name)}/{e(service)}" aria-label="Review {e(what)} upgrade">Review upgrade</a>'
-            else:
-                text, side = f'{m["have"]} → {m["newest"]}', '<span class="pill">Manual upgrade</span>'
-            rows += f'<li><div><strong>{e(what)}</strong><p class="small soft">{text}</p></div>{side}</li>'
-        return f'<h2>Major upgrades pending</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
+            if m['upgrade'] and name in names and only in (None, name):
+                yield name, service, m['have'], m['have'] + 1, m['newest']
+
+    def upgrade_card(self, name):
+        rows = ''
+        for _, service, have, after, newest in self.upgrades(name):
+            what = self.title(name) if service == name else service
+            latest = f' (latest {newest})' if newest > after else ''
+            rows += (f'<li><div><strong>{e(what)} {after}</strong><p class="small soft">{have} → {after}{latest}. Needs your approval.</p></div>'
+                     f'<a class="button" href="/upgrade/{e(name)}/{e(service)}">Review upgrade</a></li>')
+        return f'<h2>Major upgrade</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
+
+    @staticmethod
+    def manual(part):
+        return f' · Version {part["manual"]} is a manual upgrade' if part['manual'] else ''
 
     def what(self, h):
         text = h['text'].removeprefix(h['stack'] + ' ')
@@ -493,7 +504,7 @@ class Page:
         apps, new = self.apps(), core.read_json(self.cfg.new_file, {})
         ready, failed = ([a for a in apps if a['word'] == w] for w in ('Update available', 'Update failed'))
         sick = [a for a in apps if a['kind'] == 'bad' and a['word'] != 'Update failed']
-        looked, coming = new.get('time'), next_run()
+        looked, coming, pending = new.get('time'), next_run(), list(self.upgrades())
         missed = [a['title'] for a in apps if a['name'] in new.get('unknown', [])]
         if not apps:
             head, sub = 'No apps found', f'No compose files in {self.cfg.stacks_dir}. Check stacks_dir in the settings.'
@@ -504,6 +515,8 @@ class Page:
             head, sub = f'{len(ready)} update{"s" * (len(ready) != 1)} available', ''
         elif failed:
             head, sub = f'Update failed: {failed[0]["title"]}' if len(failed) == 1 else f'{len(failed)} updates failed', 'Rolled back to the previous version.'
+        elif looked and pending:
+            head, sub = f'{len(pending)} major upgrade{"s" * (len(pending) != 1)} pending', ''
         elif looked and (missed or any(a['news'] for a in apps)):
             head, sub = 'No new updates', ''
         elif looked:
@@ -521,12 +534,15 @@ class Page:
             f'<span class="small soft">{e(a["version"])}</span></div><span class="pill {a["kind"]}">{a["word"]}</span></a></li>' for a in apps)
         recent = self.history_rows(self.cfg.history(limit=5))
         sub = f'<p>{e(sub)}</p>' if sub else ''
+        for name, service, _, after, _ in pending:
+            what = self.title(name) + ('' if service == name else f' ({service})')
+            sub += f'<p><a href="/upgrade/{e(name)}/{e(service)}">Review {e(what)} {after}</a></p>'
         return 'Apps', (
             f'{self.notices()}<section class="card hero"><div><h1>{e(head)}</h1>{sub}<p class="small soft">{e(times)}</p>'
             + (f'<details><summary class="small">{len(missed)} app{"s" * (len(missed) != 1)} not checked</summary><p class="small soft">'
                f'{e(", ".join(missed))}. The registry limit was reached or it did not answer. Retries every hour.</p></details>' if missed else '') + '</div>'
             f'<div class="row">{buttons}{self.button("Check for updates", "look", "" if ready else "main") if apps else ""}</div></section>'
-            f'{self.majors()}<div class="bar"><h2>Apps</h2><input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
+            '<div class="bar"><h2>Apps</h2><input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
             f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>'
             '<h2>Recent activity</h2><div class="card">' + (f'<ul class="list">{recent}</ul>' if recent else '<p class="soft">No activity yet</p>') + '</div>')
 
@@ -542,7 +558,7 @@ class Page:
         elif a['on']:
             actions = self.button('Check for updates', 'look', 'main', name=name)
         actions += self.button('Resume updates' if a['paused'] else 'Pause updates', 'resume' if a['paused'] else 'pause', name=name)
-        parts = ''.join(f'<li><div><strong>{e(p["service"])}</strong><p class="small soft">{e(p["version"])}</p></div>'
+        parts = ''.join(f'<li><div><strong>{e(p["service"])}</strong><p class="small soft">{e(p["version"])}{self.manual(p)}</p></div>'
                         f'<span class="pill {p["kind"]}">{p["word"]}</span></li>' for p in a['parts'])
         copies = ''
         for c in reversed(st.snapshots()):
@@ -553,7 +569,7 @@ class Page:
         pause = '<p class="small soft">Auto-updates skip this app.</p>' if a['paused'] else ''
         return a['title'], (
             f'{self.notices()}<a href="/" class="small">← Apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1>{site}</div>'
-            f'<span class="pill {a["kind"]}">{a["word"]}</span></div><div class="row">{actions}</div>{pause}{self.majors(name)}'
+            f'<span class="pill {a["kind"]}">{a["word"]}</span></div><div class="row">{actions}</div>{pause}{self.upgrade_card(name)}'
             f'<h2>Services</h2><div class="card"><ul class="list">{parts or "<li>No containers</li>"}</ul></div>'
             '<h2>Restore points</h2><div class="card">' + (f'<ul class="list">{copies}</ul>' if copies else
                 '<p class="soft">None yet. One is saved before every update.</p>') + '</div>'
