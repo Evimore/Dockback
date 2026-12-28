@@ -66,7 +66,11 @@ to a saved copy, and pause an app. It's optional: everything also works from the
    `sudo dockback-web setup-link`. A link works once, for an hour.
 
 **The page can change every app on the server, so don't put it on the open internet with only its password.** Keep it
-on your own network or VPN, or put a login such as Cloudflare Access or Authelia in front of it.
+on your own network or VPN, or put a login such as Cloudflare Access or Authelia in front of it. Otherwise strangers can
+ask for setup links and lock you out for five minutes with wrong passwords.
+
+**Whoever can read the Discord channel for alerts can choose a new password**, because the links go there. Keep that
+channel to yourself, or leave `alerts_file` out and use `setup-link`.
 
 ## Use from the command line
 

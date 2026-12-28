@@ -35,6 +35,7 @@ import urllib.request
 VERSION = 'dev'  # the release workflow fills this in
 
 TAG = 'localhost/dockback/'
+COMPOSE_FILES = 'compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-compose.yaml'
 DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 3, 'enabled': True,
             'busy': '', 'watch': [], 'stop_timeout': 60, 'title': '', 'link': '', 'icon': ''}
 GREEN, ORANGE, GRAY, RED = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000
@@ -106,14 +107,14 @@ class Config:
         self.history_file = self.copies / 'history.jsonl'
 
     def stack(self, name):
-        for ext in ('compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-compose.yaml'):
-            f = self.stacks_dir / name / ext
+        for file in COMPOSE_FILES:
+            f = self.stacks_dir / name / file
             if f.is_file():
                 return Stack(self, name, f, self.defaults | self.raw.get(name, {}))
         raise Problem(f'no compose file for {name} in {self.stacks_dir}')
 
     def names(self):
-        return sorted(d.name for d in self.stacks_dir.iterdir() if d.is_dir() and any(d.glob('*compose.y*ml')))
+        return sorted(d.name for d in self.stacks_dir.iterdir() if any((d / f).is_file() for f in COMPOSE_FILES))
 
     def state(self):
         return read_json(self.state_file, {})
@@ -565,9 +566,9 @@ def newer_majors(cfg, stacks):
                     found[key] = before[key]  # still true, as far as we know
                 out.append(field(f"{st.title}: {w.get('service')}", f'Could not check for a bigger version ({type(e).__name__})'))
     write_json(cfg.state_file, state)
-    names = {st.name for st in stacks}
+    names, all_names = {st.name for st in stacks}, cfg.names()  # apps that are gone are dropped
     write_json(cfg.new_file, new | {'majors': {k: v for k, v in new.get('majors', {}).items()
-                                               if k.split('/')[0] not in names} | found})
+                                               if k.split('/')[0] in all_names and k.split('/')[0] not in names} | found})
     return out
 
 

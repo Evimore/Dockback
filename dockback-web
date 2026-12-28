@@ -36,7 +36,7 @@ sys.dont_write_bytecode = True
 core = importlib.util.module_from_spec(importlib.util.spec_from_loader('dockback', _loader))
 _loader.exec_module(core)
 
-SESSION_DAYS, LINK_MINUTES, MIN_PASSWORD = 30, 60, 10
+SESSION_DAYS, LINK_MINUTES, MIN_PASSWORD, MAX_LINKS = 30, 60, 10, 3
 e = html.escape
 
 ICON = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#0d3b4c"/>
@@ -147,7 +147,7 @@ class Login:
 
     def __init__(self, cfg):
         self.file = cfg.copies / 'web.json'
-        self.thread_lock = threading.Lock()
+        self.thread_lock, self.guess_lock = threading.Lock(), threading.Lock()
         self.wrong = []
 
     @contextlib.contextmanager
@@ -164,21 +164,25 @@ class Login:
     def has_password(self):
         return 'password' in core.read_json(self.file, {})
 
-    def new_link(self, cfg):
+    def new_link(self, cfg, limit=False):
+        """A new link leaves earlier ones valid, so a stranger who asks for links cannot cancel the owner's."""
         code = secrets.token_urlsafe(24)
         with self.store() as d:
-            d['link'] = {'code': digest(code), 'until': time.time() + LINK_MINUTES * 60}
+            links = [x for x in d.get('links', []) if x['until'] > time.time()]
+            if limit and len(links) >= MAX_LINKS:
+                return None
+            d['links'] = [*links, {'code': digest(code), 'until': time.time() + LINK_MINUTES * 60}]
         return f'{cfg.web["url"].rstrip("/")}/setup?code={code}'
 
     def link_ok(self, code):
-        link = core.read_json(self.file, {}).get('link', {})
-        return bool(code) and link.get('until', 0) > time.time() and hmac.compare_digest(link['code'], digest(code))
+        return any(x['until'] > time.time() and hmac.compare_digest(x['code'], digest(code))
+                   for x in core.read_json(self.file, {}).get('links', []))
 
     def set_password(self, code, password):
         with self.store() as d:
-            link = d.pop('link', None)  # works once
-            if not link or link['until'] < time.time() or not hmac.compare_digest(link['code'], digest(code)):
+            if not self.link_ok(code):
                 return False
+            del d['links']  # a link works once, and the others are not needed any more
             salt = secrets.token_hex(16)
             d['password'], d['sessions'] = {'salt': salt, 'hash': scrypt(password, salt)}, {}
         return True
@@ -188,12 +192,16 @@ class Login:
         return len(self.wrong) >= 5
 
     def log_in(self, password):
-        p = core.read_json(self.file, {}).get('password')
-        if not p or not hmac.compare_digest(p['hash'], scrypt(password, p['salt'])):
-            self.wrong.append(time.time())
-            return None
-        self.wrong.clear()
-        return self.new_session()
+        """Returns (session token or None, whether there were too many wrong passwords)."""
+        with self.guess_lock:  # one at a time: guesses sent together must not all slip past the count
+            if self.blocked():
+                return None, True
+            p = core.read_json(self.file, {}).get('password')
+            if not p or not hmac.compare_digest(p['hash'], scrypt(password, p['salt'])):
+                self.wrong.append(time.time())
+                return None, False
+            self.wrong.clear()
+        return self.new_session(), False
 
     def new_session(self):
         token = secrets.token_urlsafe(32)
@@ -216,15 +224,17 @@ class Login:
 class Job:
     def __init__(self, conf, cfg):
         self.conf, self.log, self.proc, self.args, self.ended = conf, cfg.copies / 'web-job.log', None, [], None
+        self.lock = threading.Lock()
 
     def start(self, *args):
-        if self.running():
-            return False
-        with open(self.log, 'w') as f:
-            self.proc = subprocess.Popen([sys.executable, TOOL, '--config', self.conf, '--yes', *args], stdout=f,
-                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-        self.args, self.ended = [a for a in args if not a.startswith('--')], None
-        return True
+        with self.lock:
+            if self.running():
+                return False
+            with open(self.log, 'w') as f:
+                self.proc = subprocess.Popen([sys.executable, TOOL, '--config', self.conf, '--yes', *args], stdout=f,
+                                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            self.args, self.ended = [a for a in args if not a.startswith('--')], None
+            return True
 
     def running(self):
         if self.proc and self.proc.poll() is None:
@@ -326,6 +336,12 @@ class Page:
         self.zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
         self.busy = core.running_now(cfg) or (' '.join(job.args) if job.running() else None)
 
+    def title(self, name):
+        """The name to show. The history can be about apps that are gone."""
+        with contextlib.suppress(core.Problem):
+            return self.cfg.stack(name).title
+        return name
+
     def when(self, t):
         d = datetime.datetime.fromtimestamp(t).astimezone(self.zone)
         days = (datetime.datetime.now(self.zone).date() - d.date()).days
@@ -343,8 +359,7 @@ class Page:
 
     def doing(self, words):
         cmd, _, rest = words.partition(' ')
-        with contextlib.suppress(core.Problem):
-            rest = self.cfg.stack(rest.split(' ')[0]).title if rest else ''
+        rest = self.title(rest.split(' ')[0]) if rest else ''
         return {'look': 'Looking for updates', 'undo': f'Taking {rest} back', 'upgrade': f'Moving {rest} to its next big version',
                 'recover': 'Putting an app back'}.get(cmd, f'Updating {rest or "your apps"}') + '…'
 
@@ -356,7 +371,7 @@ class Page:
             out = (f'<div class="note" data-busy role="status"><div class="row"><span class="spin"></span><strong>{e(self.doing(self.busy))}'
                    f'</strong></div><p class="small soft">{last}</p>{self.details(log)}</div>')
         elif self.cfg.journal.exists():
-            title = self.cfg.stack(core.read_json(self.cfg.journal, {})['stack']).title
+            title = self.title(core.read_json(self.cfg.journal, {}).get('stack', 'An app'))
             out = (f'<div class="note bad" role="alert"><strong>{e(title)} needs you</strong><p>An update stopped halfway and the old version '
                    'could not be put back. Updates wait until this is solved.</p>' + self.button('Try to put it back', 'recover', 'main') + '</div>')
         elif self.job.ended and time.time() - self.job.ended < 600:
@@ -378,10 +393,10 @@ class Page:
         return f'<div class="pic" aria-hidden="true">{img}</div>'
 
     def majors(self, only=None):
-        rows = ''
+        rows, names = '', self.cfg.names()
         for key, m in sorted(core.read_json(self.cfg.new_file, {}).get('majors', {}).items()):
             name, _, service = key.partition('/')
-            if only not in (None, name):
+            if only not in (None, name) or name not in names:
                 continue
             st = self.cfg.stack(name)
             what = st.title if service == name else f'{st.title}: {service}'
@@ -399,10 +414,7 @@ class Page:
         out = ''
         for h in rows:
             word, kind = RESULTS.get(h['result'], (h['result'], ''))
-            title = h['stack']
-            with contextlib.suppress(core.Problem):
-                title = self.cfg.stack(h['stack']).title
-            name = f'<strong>{e(title)}</strong>' if titles else ''
+            name = f'<strong>{e(self.title(h["stack"]))}</strong>' if titles else ''
             text = h['text'].removeprefix(h['stack'] + ' ')
             if h['result'] == 'went back':
                 with contextlib.suppress(ValueError):
@@ -514,7 +526,7 @@ def gate(title, text, form):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version, sys_version, timeout = 'dockback', '', 30
-    conf = login = job = None
+    conf = login = job = cfg = session = None
 
     def log_message(self, *a):
         pass
@@ -571,11 +583,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/healthz':
             self.answer('ok', kind='text/plain')
             return False
-        self.cfg = core.Config(self.conf)
+        problem = None
+        try:
+            Handler.cfg = core.Config(self.conf)
+        except Exception as x:  # a mistake in the settings: go on with the last good ones to see who is asking
+            problem = f'The settings have a mistake: {x}'
         if self.headers.get('Host', '').lower() != urllib.parse.urlsplit(self.cfg.web['url']).netloc.lower():
             self.answer('Wrong address. Open the url from the [web] settings.', 421, 'text/plain')
             return False
         self.session = self.login.session(self.token())
+        if problem:
+            raise core.Problem(problem)
         return True
 
     def guard(self, handle):
@@ -585,7 +603,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         except core.Problem as x:
-            self.message('That did not work', str(x), 400)
+            core.log(f'web page: {x}')
+            self.message('That did not work', str(x) if self.session else 'The details are in the log of dockback-web.', 400)
         except Exception as x:
             core.log(f'web page: {type(x).__name__}: {x}')
             self.message('Something went wrong', 'The page could not be made. The details are in the log of dockback-web.', 500)
@@ -663,9 +682,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.message('Not allowed', 'This request is too big.', 413)
         form = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(size).decode('utf-8', 'replace'), keep_blank_values=True).items()}
         if self.path == '/login':
-            if self.login.blocked():
+            token, blocked = self.login.log_in(form.get('password', '')[:200])
+            if blocked:
                 return self.login_page('Too many wrong passwords. Wait five minutes.', 429)
-            token = self.login.log_in(form.get('password', '')[:200])
             if not token:
                 return self.login_page('That password is not right.', 401)
             return self.go('/', Set_Cookie=self.set_cookie(token, SESSION_DAYS * 86400))
@@ -688,12 +707,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.act(self.path.removeprefix('/do/'), form)
 
     def send_link(self):
-        until = core.read_json(self.login.file, {}).get('link', {}).get('until', 0)
-        if until - time.time() < (LINK_MINUTES - 2) * 60:  # at most one message every two minutes
-            link = self.login.new_link(self.cfg)
+        if not self.cfg.notify.get('alerts_file'):
+            return self.message('Nothing here', 'Run "sudo dockback-web setup-link" on the server.', 404)
+        link = self.login.new_link(self.cfg, limit=True)  # anyone who reaches the page can ask, so only a few an hour
+        if link:
             core.send(self.cfg, 'alerts', core.embed('🔑 Choose your Dockback password 🔑', core.ORANGE, [
                 core.field('Link', link), core.field('Good to know', 'It works once, for an hour. If you did not ask for this, do nothing.')]))
-        self.message('Check Discord', 'The link is in the channel for alerts. It works once, for an hour.', 200)
+        self.message('Check Discord', 'The link is in the channel for alerts. It works once, for an hour. After a few requests, no more are sent: '
+                     'use one that is already there.', 200)
 
     def act(self, what, form):
         name = form.get('name', '')
@@ -736,7 +757,7 @@ def main(argv):
         return 0
     if argv:
         sys.exit(__doc__)
-    Handler.conf, Handler.login, Handler.job = conf, login, Job(conf, cfg)
+    Handler.conf, Handler.login, Handler.job, Handler.cfg = conf, login, Job(conf, cfg), cfg
     threading.Thread(target=look_every_day, args=(conf, cfg), daemon=True).start()
     servers = []
     for address in cfg.web.get('listen', ['127.0.0.1:8099']):

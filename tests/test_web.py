@@ -1,4 +1,5 @@
 """The web page: who gets in, and what a request may do. No Docker needed: python3 -m unittest tests.test_web"""
+import concurrent.futures
 import http.client
 import json
 import os
@@ -28,7 +29,8 @@ class Web(unittest.TestCase):
         self.conf = demo.build(self.tmp, self.port)
         self.cfg = web.core.Config(self.conf)
         self.login = web.Login(self.cfg)
-        web.Handler.conf, web.Handler.login, web.Handler.job = str(self.conf), self.login, web.Job(str(self.conf), self.cfg)
+        web.Handler.conf, web.Handler.login, web.Handler.cfg = str(self.conf), self.login, self.cfg
+        web.Handler.job = web.Job(str(self.conf), self.cfg)
         self.ran = []
         web.Handler.job.start = lambda *args: self.ran.append(args) or True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -72,7 +74,7 @@ class Web(unittest.TestCase):
         self.assertEqual(self.ask('POST', '/setup', {'code': code, 'password': 'another-password'}).status, 403)
         code = self.login.new_link(self.cfg).split('code=')[1]
         with self.login.store() as d:
-            d['link']['until'] = time.time() - 1
+            d['links'][0]['until'] = time.time() - 1
         self.assertEqual(self.ask('GET', f'/setup?code={code}').status, 403)
 
     def test_short_password_is_refused_and_a_new_one_ends_old_sessions(self):
@@ -89,6 +91,68 @@ class Web(unittest.TestCase):
         self.assertEqual(self.ask('POST', '/login', {'password': demo.PASSWORD}).status, 429)
         self.login.wrong.clear()
         self.assertEqual(self.ask('POST', '/login', {'password': demo.PASSWORD}).status, 303)
+
+    def test_guesses_sent_together_are_counted_too(self):
+        self.set_up_and_log_in()
+        with concurrent.futures.ThreadPoolExecutor(20) as pool:
+            codes = list(pool.map(lambda _: self.ask('POST', '/login', {'password': 'guess'}).status, range(20)))
+        self.assertEqual((codes.count(401), codes.count(429)), (5, 15))
+
+    def test_strangers_cannot_cancel_a_link_or_flood_discord(self):
+        sent = []
+        original = web.core.send
+        self.addCleanup(setattr, web.core, 'send', original)
+        web.core.send = lambda cfg, kind, *embeds: sent.append(embeds[0]['fields'][0]['value'])
+        self.conf.write_text(self.conf.read_text().replace('[web]', '[notify]\nalerts_file = "/nonexistent"\n[web]'))
+        for _ in range(6):
+            self.assertEqual(self.ask('POST', '/send-link').status, 200)
+        self.assertEqual(len(sent), web.MAX_LINKS)
+        self.assertEqual(self.ask('POST', '/setup', {'code': 'junk', 'password': 'long enough now'}).status, 403)
+        first, last = (x.split('code=')[1] for x in (sent[0], sent[-1]))
+        self.assertEqual(self.ask('POST', '/setup', {'code': first, 'password': demo.PASSWORD}).status, 303)
+        self.assertEqual(self.ask('GET', f'/setup?code={last}').status, 403, 'the other links end with the first use')
+
+    def test_apps_that_are_gone_do_not_break_the_page(self):
+        self.set_up_and_log_in()
+        (self.tmp / 'stacks' / 'cloud' / 'compose.yml').rename(self.tmp / 'stacks' / 'cloud' / 'old-compose.yml')
+        self.cfg.record('cloud', 'updated', 'x')
+        self.assertNotIn('cloud', self.cfg.names())
+        for path in ('/', '/history'):
+            self.assertEqual(self.ask('GET', path).status, 200)
+        self.assertEqual(self.ask('GET', '/app/cloud').status, 404)
+        self.cfg.journal.write_text('{"stack": "cloud"}')
+        self.assertEqual(self.ask('GET', '/').status, 200)
+        web.core.newer_majors(self.cfg, [])
+        self.assertEqual(json.loads(self.cfg.new_file.read_text())['majors'], {})
+
+    def test_mistakes_in_the_settings_are_only_shown_after_logging_in(self):
+        self.set_up_and_log_in()
+        self.conf.write_text(self.conf.read_text() + '[stacks.secret-app]\nnonsense = 1\n')
+        a = self.ask('GET', '/')
+        self.assertEqual(a.status, 400)
+        self.assertIn('secret-app', a.text)
+        self.cookie = ''
+        a = self.ask('GET', '/')
+        self.assertEqual(a.status, 400)
+        self.assertNotIn('secret-app', a.text)
+
+    def test_two_clicks_at_once_start_one_job(self):
+        job, started = web.Job(str(self.conf), self.cfg), []
+
+        class Slow:
+            def __init__(self, *a, **kw):
+                time.sleep(0.1)
+                started.append(self)
+
+            def poll(self):
+                return None
+
+        original = web.subprocess.Popen
+        self.addCleanup(setattr, web.subprocess, 'Popen', original)
+        web.subprocess.Popen = Slow
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            answers = list(pool.map(lambda _: job.start('look'), range(8)))
+        self.assertEqual((len(started), answers.count(True)), (1, 1))
 
     def test_requests_from_other_sites_are_refused(self):
         self.set_up_and_log_in()

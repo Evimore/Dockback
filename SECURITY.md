@@ -8,5 +8,6 @@ Security tab, not in a public issue.
 - Copies contain the apps' own passwords. The folder that holds them is open to root only.
 - The web page has one password, stored as a scrypt hash. Sessions and setup links are stored as hashes too. Every
   action checks the login, the site it came from and a token. After five wrong passwords it waits five minutes.
+  Setup links go to the Discord channel for alerts, so whoever reads that channel can take over the page.
   It listens on 127.0.0.1 unless you change that. It's meant to sit behind a VPN or another login.
 - Webhook addresses are read from separate files and are never printed.
