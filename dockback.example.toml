@@ -11,6 +11,12 @@ updates_file = "/etc/dockback/updates-webhook"   # what was updated
 alerts_file = "/etc/dockback/alerts-webhook"     # what failed
 avatar = ""                                      # address of a picture for the messages
 
+# The web page (dockback-web). It can change every app, so read "The web page" in the README first.
+[web]
+url = "https://dockback.example.com"     # the exact address you open it by
+listen = ["127.0.0.1:8099"]              # only this machine, for a reverse proxy or tunnel on it
+timezone = "Europe/London"               # leave out to use the server's
+
 # These apply to every app. The values shown are the ones used when you leave them out.
 [defaults]
 data = ["."]          # folders to copy, relative to the app's folder; its Docker volumes are always copied
@@ -25,6 +31,7 @@ enabled = true        # false: never touch it
 [stacks.media-server]
 title = "Media Server"                    # its name and address in messages
 link = "https://media.example.com"
+icon = "https://example.com/media.png"    # a picture for the web page; its first letter when left out
 exclude = ["config/cache", "config/transcodes"]
 
 [stacks.backup-tool]
@@ -34,4 +41,9 @@ busy = "pgrep -x restic"     # skip this time if the command succeeds
 timeout = 1200
 # Tell me when a bigger version is out than the tag in the compose file follows.
 # "env" is the variable inside the image that holds its version.
-watch = [{ service = "db", image = "postgres:alpine", env = "PG_MAJOR" }]
+# With "upgrade", the web page gets a button that moves the tag in the compose file up by one, such as cloud:30 to
+# cloud:31. Leave it out for databases like Postgres, whose data must be converted by hand.
+watch = [
+  { service = "cloud", image = "cloud:latest", env = "CLOUD_VERSION", upgrade = true },
+  { service = "db", image = "postgres:alpine", env = "PG_MAJOR" },
+]

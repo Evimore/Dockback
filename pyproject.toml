@@ -2,7 +2,7 @@
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-include = ["dockback"]
+extend-include = ["dockback", "dockback-web"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

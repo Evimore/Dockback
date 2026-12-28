@@ -82,7 +82,7 @@ class Case(unittest.TestCase):
         if mine:
             sh('docker', 'rmi', '-f', *mine, check=False)
 
-    def publish(self, schema, breaks='', name=''):
+    def publish(self, schema, breaks='', name='', tag='latest'):
         """Publish a new version of the app, without telling the running stack."""
         ctx = self.tmp / 'build'
         ctx.mkdir(exist_ok=True)
@@ -90,7 +90,7 @@ class Case(unittest.TestCase):
         (ctx / 'Dockerfile').write_text(
             f'FROM {self.base}\nCOPY app.sh /app.sh\nENV SCHEMA={schema} BREAK="{breaks}"\n'
             f'LABEL org.opencontainers.image.version={schema}.0\nENTRYPOINT ["sh", "/app.sh"]\n')
-        ref = f'{self.image}{name}:latest'
+        ref = f'{self.image}{name}:{tag}'
         # Building takes over the name, and Docker may forget an image without one.
         old = sh('docker', 'images', '-q', ref)
         if old:
@@ -231,6 +231,64 @@ class Broken(Case):
         self.assertVersion(2)
 
 
+class BigVersion(Case):
+    def test_next_major_version_and_back(self):
+        self.publish(1, tag='1')
+        self.publish(3)
+        compose = self.simple().replace(':latest', ':1  # stays on 1')
+        self.start(compose, f'watch = [{{service = "app", image = "{self.image}:latest", env = "SCHEMA", upgrade = true}}]')
+        file = self.dir / 'compose.yml'
+        self.tool('look')
+        new = json.loads((self.tmp / 'copies' / 'new.json').read_text())
+        self.assertEqual(new['majors'], {f'{self.id}/app': {'have': 1, 'newest': 3, 'upgrade': True}})
+        self.assertEqual(new['updates'], {})
+
+        self.publish(2, tag='2')
+        self.assertIn('updated', self.tool('upgrade', self.id, 'app'))
+        self.assertVersion(2)
+        self.assertEqual(file.read_text(), compose.replace(':1 ', ':2 '), 'only the version changes, comments stay')
+
+        self.publish(3, breaks='sleep 1000', tag='3')
+        self.assertIn('undone', self.tool('upgrade', self.id, 'app', code=1))
+        self.assertVersion(2)
+        self.assertEqual(file.read_text(), compose.replace(':1 ', ':2 '), 'the compose file goes back too')
+        self.assertIn('same', self.tool('update'))
+
+        first = min(c for c in self.copies())
+        self.tool('--yes', 'undo', self.id, first)
+        self.assertVersion(1)
+        self.assertEqual(self.schema(), '1')
+        self.assertEqual(file.read_text(), compose)
+
+
+class LookAndPause(Case):
+    def test_look_changes_nothing_and_pause_is_respected(self):
+        self.publish(1)
+        self.start(self.simple())
+        new = self.tmp / 'copies' / 'new.json'
+        self.tool('look')
+        self.assertEqual(json.loads(new.read_text())['updates'], {})
+        self.publish(2)
+        self.tool('look')
+        self.assertEqual(json.loads(new.read_text())['updates'], {self.id: ['app']})
+        self.assertEqual(self.messages, [])
+        self.tool('pause', self.id)
+        self.assertIn('paused', self.tool('update'))
+        self.assertVersion(1)
+        self.tool('resume', self.id)
+        self.assertIn('updated', self.tool('update'))
+        self.assertVersion(2)
+        self.assertEqual(json.loads(new.read_text())['updates'], {})
+        history = [json.loads(x)['result'] for x in (self.tmp / 'copies' / 'history.jsonl').read_text().splitlines()]
+        self.assertEqual(history, ['paused', 'resumed', 'updated'])
+
+        self.publish(9, breaks='sleep 1000')
+        self.tool('update', code=1)
+        self.assertIn('already failed', self.tool('update'))
+        self.assertIn('undone', self.tool('--again', 'update', self.id, code=1), '--again tries it once more')
+        self.assertVersion(2)
+
+
 class SharedImage(Case):
     def test_image_already_pulled_by_another_stack(self):
         self.publish(1)
@@ -307,12 +365,17 @@ class Database(Case):
     base = 'postgres:16-alpine'
 
     def test_database_in_a_volume_is_put_back(self):
+        db = f'{self.image}-db:latest'  # from the test's own registry, so that Docker Hub's limits don't matter
+        if not sh('docker', 'images', '-q', self.base):
+            sh('docker', 'pull', '-q', self.base)
+        sh('docker', 'tag', self.base, db)
+        sh('docker', 'push', '-q', db)
         self.publish(1)
         self.start(self.simple(extra=f'''
     environment: {{PGPASSWORD: example}}
     depends_on: {{db: {{condition: service_healthy}}}}
   db:
-    image: postgres:16-alpine
+    image: {db}
     environment: {{POSTGRES_PASSWORD: example}}
     volumes: [db:/var/lib/postgresql/data]
     healthcheck: {{test: pg_isready -U postgres, interval: 1s, retries: 20}}
@@ -326,12 +389,13 @@ volumes: {{db: {{}}}}
         query("create table t(x int); insert into t select generate_series(1, 5000)")
         self.publish(9, breaks='psql -h db -U postgres -c \'drop table t\'; touch /data/dropped; sleep 1000')
         p = self.start_update()
-        dropped = False
-        for _ in p.stdout:
+        dropped, out = False, ''
+        for line in p.stdout:
+            out += line
             dropped = dropped or (self.data / 'dropped').exists()
         p.wait()
-        self.assertEqual(p.returncode, 1)
-        self.assertTrue(dropped, 'the broken version should have reached the database')
+        self.assertEqual(p.returncode, 1, out)
+        self.assertTrue(dropped, 'the broken version should have reached the database: ' + out)
         self.assertVersion(1)
         self.assertEqual(query('select count(*), sum(x) from t'), '5000|12502500')
         self.assertFalse(self.state('off')['State']['Running'], 'a service that was off must stay off')

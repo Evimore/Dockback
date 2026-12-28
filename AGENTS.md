@@ -1,6 +1,7 @@
 # Dockback: notes for agents
 
-One Python file, `dockback`, that updates Docker Compose stacks and undoes updates that fail. Read
+`dockback` updates Docker Compose stacks and undoes updates that fail. `dockback-web` is its web page: it only shows
+what `dockback` knows and starts `dockback` commands. Each is one Python file. Read
 [README.md](README.md) for what it promises.
 
 ## Ground rules
@@ -16,13 +17,16 @@ One Python file, `dockback`, that updates Docker Compose stacks and undoes updat
   - the journal is written before the app is stopped, and removed only when a version runs properly again;
   - nothing is written to an app's data unless a complete copy exists;
   - if an app can't be put back, the run stops there and says so;
+  - on the web page, every action needs a login, the right Origin and the form's token, and only accepts known apps,
+    copies and services; everything shown goes through `e()`;
   - webhook addresses and compose contents are never printed.
 
 ## Commands
 
 ```sh
 git config core.hooksPath .claude/git-hooks   # once in every clone
-make check                                    # ruff
+make check                                    # ruff and the tests that need no Docker
+python3 tests/demo.py                         # the web page with made-up apps
 sudo make test                                # real updates of throwaway apps, about a minute
 ```
 

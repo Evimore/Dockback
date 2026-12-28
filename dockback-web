@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+"""dockback-web: the web page for dockback.
+
+  dockback-web              run the page (address and port come from [web] in the settings)
+  dockback-web setup-link   print a link to choose the password, valid for an hour
+
+Options: --config FILE (default /etc/dockback.toml)
+
+Everything it does goes through the dockback command, in a process of its own: restarting the page
+never interrupts an update.
+"""
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import hmac
+import html
+import http.cookies
+import http.server
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import zoneinfo
+
+TOOL = pathlib.Path(__file__).resolve().parent / 'dockback'
+_loader = importlib.machinery.SourceFileLoader('dockback', str(TOOL))
+sys.dont_write_bytecode = True
+core = importlib.util.module_from_spec(importlib.util.spec_from_loader('dockback', _loader))
+_loader.exec_module(core)
+
+SESSION_DAYS, LINK_MINUTES, MIN_PASSWORD = 30, 60, 10
+e = html.escape
+
+ICON = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#0d3b4c"/>
+<path d="M48 29a16.5 16.5 0 0 0-31-5" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-linecap="round"/>
+<path d="M15.5 12.5v12.5H28" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="12" y="34" width="40" height="18" rx="3" fill="#e9f3f2"/><path d="M20 39v8M28 39v8M36 39v8M44 39v8" stroke="#0d3b4c" stroke-width="3"
+stroke-linecap="round"/></svg>'''
+
+CSS = '''
+:root{color-scheme:light dark;--bg:#eef3f3;--card:#fff;--ink:#10262e;--soft:#566d75;--line:#d5e0e1;--sea:#0d5c73;--sea-ink:#fff;
+--tint:#e2eef0;--go:#1b7a4b;--go-bg:#dff3e7;--warn:#8f4a00;--warn-bg:#ffebd6;--bad:#b3261e;--bad-bg:#fde4e1;--rust:#e8702a}
+@media(prefers-color-scheme:dark){:root{--bg:#0a181e;--card:#11252d;--ink:#e6f0f1;--soft:#94abb2;--line:#213a44;--sea:#7fd0e3;
+--sea-ink:#06242d;--tint:#18323c;--go:#7fdca8;--go-bg:#12382a;--warn:#ffbd80;--warn-bg:#402710;--bad:#ffaca4;--bad-bg:#451a18}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+a{color:var(--sea)}h1,h2,h3,p{margin:0}h1{font-size:1.65rem;line-height:1.2;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:1.05rem;margin:2rem 0 .7rem}.soft{color:var(--soft)}.small{font-size:.875rem}
+header{background:#0d3b4c;color:#fff}header div{max-width:66rem;margin:auto;padding:.7rem 1rem;display:flex;align-items:center;gap:.35rem}
+header svg{width:34px;height:34px;display:block}header a{color:#fff;text-decoration:none}
+.brand{display:flex;align-items:center;gap:.6rem;font-weight:700;font-size:1.1rem;letter-spacing:-.01em;margin-right:auto}
+nav{display:flex;align-items:center}nav a,nav button{padding:.55rem .7rem;border-radius:.5rem;font:inherit;font-size:.95rem;color:#d3e6ea;background:none;border:0;cursor:pointer}
+nav a:hover,nav button:hover,nav a[aria-current]{background:#ffffff1f;color:#fff}
+main{max-width:66rem;margin:auto;padding:1.5rem 1rem 4rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1.1rem}
+.hero{display:flex;flex-wrap:wrap;gap:1rem 2rem;align-items:center;justify-content:space-between;padding:1.4rem}
+.hero p{margin-top:.35rem}.row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+form{margin:0}button,.button{font:inherit;font-weight:600;border-radius:.65rem;padding:.65rem 1.05rem;min-height:44px;border:1px solid var(--line);
+background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+button:hover,.button:hover{border-color:var(--sea)}.main{background:var(--sea);border-color:var(--sea);color:var(--sea-ink)}
+.main:hover{filter:brightness(1.12)}.danger{background:var(--bad);border-color:var(--bad);color:var(--card)}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--rust);outline-offset:2px}
+.apps{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr));padding:0;margin:0;list-style:none}
+.app{display:flex;gap:.85rem;align-items:center;color:inherit;text-decoration:none;padding:.85rem 1rem;height:100%}.app:hover{border-color:var(--sea)}
+.app>div:not(.pic){min-width:0;flex:1}.app strong,.app .small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pic{width:42px;height:42px;flex:none;border-radius:.7rem;background:var(--tint);color:var(--sea);display:grid;place-items:center;font-weight:700;font-size:1.1rem;overflow:hidden}
+.pic img{width:30px;height:30px;object-fit:contain}
+.pill{font-size:.78rem;font-weight:600;padding:.2rem .6rem;border-radius:1rem;white-space:nowrap;background:var(--tint);color:var(--soft);flex:none}
+.pill.go{background:var(--go-bg);color:var(--go)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.note{border-radius:1rem;padding:1rem 1.1rem;margin-bottom:1rem;background:var(--tint)}.note.go{background:var(--go-bg)}.note.warn{background:var(--warn-bg)}.note.bad{background:var(--bad-bg)}
+.note form{margin-top:.8rem}
+.list{padding:0;margin:0;list-style:none}.list>li{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:space-between;padding:.85rem 0;border-top:1px solid var(--line)}
+.list>li:first-child{border-top:0;padding-top:0}.list>li:last-child{padding-bottom:0}.list>li>div{min-width:0;flex:1 1 14rem;overflow-wrap:anywhere}
+.head{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin:.6rem 0 1.3rem}.head .pic{width:60px;height:60px;font-size:1.6rem}.head .pic img{width:44px;height:44px}
+.head>div:nth-child(2){flex:1 1 12rem;min-width:0}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:2rem 0 .7rem}.bar h2{margin:0}
+input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:.65rem;padding:.6rem .85rem;min-height:44px;width:100%}
+.bar input{max-width:13rem}label{display:block;font-weight:600;margin:1rem 0 .35rem}
+details{margin-top:.8rem}summary{cursor:pointer;font-weight:600;padding:.4rem 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.82rem/1.5 ui-monospace,Menlo,Consolas,monospace;margin:.5rem 0 0;max-height:18rem;overflow:auto}
+.spin{width:1.1rem;height:1.1rem;border-radius:50%;border:3px solid var(--line);border-top-color:var(--rust);animation:s 1s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}}
+.gate{max-width:25rem;margin:8vh auto 0}.gate .card{padding:1.6rem}.gate svg{width:56px;height:56px;margin-bottom:1rem}.gate button{width:100%;justify-content:center;margin-top:1.1rem}
+.ask{max-width:38rem;margin:auto;padding:1.5rem}.ask p{margin-top:.6rem}.ask ul{padding-left:1.2rem}.ask li{margin:.4rem 0}
+[hidden]{display:none!important}@media(max-width:30rem){.hero .row,.hero .row form,.hero .row button{width:100%;justify-content:center}nav a,nav button{padding:.55rem .5rem}}
+'''
+
+SCRIPT = '''
+const find = () => {
+  const box = document.querySelector('#find');
+  if (!box) return;
+  const show = () => {
+    let left = 0;
+    for (const li of document.querySelectorAll('.apps li')) {
+      li.hidden = !li.textContent.toLowerCase().includes(box.value.trim().toLowerCase());
+      left += !li.hidden;
+    }
+    document.querySelector('#none').hidden = left > 0;
+  };
+  box.addEventListener('input', show);
+};
+const pictures = () => document.querySelectorAll('.pic img').forEach(img => {
+  const letter = () => { img.parentNode.textContent = img.dataset.letter; };
+  if (img.complete && !img.naturalWidth) letter(); else img.addEventListener('error', letter);
+});
+document.addEventListener('submit', ev => setTimeout(() =>
+  ev.target.querySelectorAll('button').forEach(b => { b.disabled = true; })));
+const follow = async () => {
+  if (!document.querySelector('[data-busy]')) return;
+  try {
+    const answer = await fetch(location.href, {headers: {'X-Poll': '1'}});
+    const open = document.querySelector('.note details')?.open;
+    const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
+    if (!document.activeElement?.matches('input')) {
+      document.querySelector('main').replaceWith(page.querySelector('main'));
+      const more = document.querySelector('.note details');
+      if (more && open) more.open = true;
+      find(); pictures();
+    }
+  } catch { /* the page may be restarting: try again */ }
+  setTimeout(follow, 2000);
+};
+find(); pictures(); setTimeout(follow, 1500);
+'''
+
+
+# --- password, setup link and sessions
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def scrypt(password, salt):
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**15, r=8, p=1, maxmem=2**26).hex()
+
+
+class Login:
+    """Kept in one file that only root can read. It holds no password, link or session as such, only hashes."""
+
+    def __init__(self, cfg):
+        self.file = cfg.copies / 'web.json'
+        self.thread_lock = threading.Lock()
+        self.wrong = []
+
+    @contextlib.contextmanager
+    def store(self):
+        with self.thread_lock, open(self.file.with_name('.web-lock'), 'w') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            data = core.read_json(self.file, {})
+            before = json.dumps(data)
+            yield data
+            if json.dumps(data) != before:
+                core.write_json(self.file, data)
+                self.file.chmod(0o600)
+
+    def has_password(self):
+        return 'password' in core.read_json(self.file, {})
+
+    def new_link(self, cfg):
+        code = secrets.token_urlsafe(24)
+        with self.store() as d:
+            d['link'] = {'code': digest(code), 'until': time.time() + LINK_MINUTES * 60}
+        return f'{cfg.web["url"].rstrip("/")}/setup?code={code}'
+
+    def link_ok(self, code):
+        link = core.read_json(self.file, {}).get('link', {})
+        return bool(code) and link.get('until', 0) > time.time() and hmac.compare_digest(link['code'], digest(code))
+
+    def set_password(self, code, password):
+        with self.store() as d:
+            link = d.pop('link', None)  # works once
+            if not link or link['until'] < time.time() or not hmac.compare_digest(link['code'], digest(code)):
+                return False
+            salt = secrets.token_hex(16)
+            d['password'], d['sessions'] = {'salt': salt, 'hash': scrypt(password, salt)}, {}
+        return True
+
+    def blocked(self):
+        self.wrong = [t for t in self.wrong if t > time.time() - 300]
+        return len(self.wrong) >= 5
+
+    def log_in(self, password):
+        p = core.read_json(self.file, {}).get('password')
+        if not p or not hmac.compare_digest(p['hash'], scrypt(password, p['salt'])):
+            self.wrong.append(time.time())
+            return None
+        self.wrong.clear()
+        return self.new_session()
+
+    def new_session(self):
+        token = secrets.token_urlsafe(32)
+        with self.store() as d:
+            d['sessions'] = {k: v for k, v in d.get('sessions', {}).items() if v['until'] > time.time()}
+            d['sessions'][digest(token)] = {'until': time.time() + SESSION_DAYS * 86400, 'csrf': secrets.token_urlsafe(24)}
+        return token
+
+    def session(self, token):
+        s = core.read_json(self.file, {}).get('sessions', {}).get(digest(token or ''))
+        return s if s and s['until'] > time.time() else None
+
+    def log_out(self, token):
+        with self.store() as d:
+            d.get('sessions', {}).pop(digest(token or ''), None)
+
+
+# --- actions, each one a dockback command
+
+class Job:
+    def __init__(self, conf, cfg):
+        self.conf, self.log, self.proc, self.args, self.ended = conf, cfg.copies / 'web-job.log', None, [], None
+
+    def start(self, *args):
+        if self.running():
+            return False
+        with open(self.log, 'w') as f:
+            self.proc = subprocess.Popen([sys.executable, TOOL, '--config', self.conf, '--yes', *args], stdout=f,
+                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        self.args, self.ended = [a for a in args if not a.startswith('--')], None
+        return True
+
+    def running(self):
+        if self.proc and self.proc.poll() is None:
+            return True
+        if self.proc and not self.ended:
+            self.ended = time.time()
+        return False
+
+    def text(self):
+        try:
+            return self.log.read_text()[-6000:].strip()
+        except FileNotFoundError:
+            return ''
+
+
+# --- what the pages show
+
+def docker_json(*args):
+    p = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=60)
+    return json.loads(p.stdout or '[]')  # with several names, docker still prints those it found
+
+
+def overview(cfg):
+    """Every app with its services, read with two docker commands however many apps there are."""
+    ids = core.run('docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project').split()
+    containers = docker_json('inspect', *ids) if ids else []
+    images = {i['Id']: i for i in docker_json('image', 'inspect', *{c['Image'] for c in containers})} if containers else {}
+    new, paused, last = core.read_json(cfg.new_file, {}), cfg.paused(), {}
+    for h in cfg.history(limit=1000):
+        if h['result'] not in ('paused', 'resumed'):
+            last.setdefault(h['stack'], h)
+    out = []
+    for name in cfg.names():
+        st = cfg.stack(name)
+        if not st.opts['enabled']:
+            continue
+        parts = []
+        for c in containers:
+            labels = c['Config']['Labels']
+            if labels['com.docker.compose.project'] == name and labels.get('com.docker.compose.oneoff') != 'True':
+                state = c['State']
+                health = (state.get('Health') or {}).get('Status')
+                word, kind = (('Not running', '') if not state['Running'] else ('Keeps crashing', 'bad') if state.get('Restarting')
+                              else ('Unhealthy', 'bad') if health == 'unhealthy' else ('Starting', 'warn') if health == 'starting'
+                              else ('Healthy', 'go') if health else ('Running', 'go'))
+                image = images.get(c['Image'])
+                parts.append({'service': labels['com.docker.compose.service'], 'word': word, 'kind': kind, 'image': c['Config']['Image'],
+                              'version': core.version_of(image) if image else 'unknown', 'on': state['Running']})
+        # the app itself first, then its helpers such as databases
+        parts.sort(key=lambda p: (p['service'] != name, name not in p['image'], p['service']))
+        on = any(p['on'] for p in parts)
+        sick = next((p for p in parts if p['kind'] == 'bad'), None)
+        news = new.get('updates', {}).get(name)
+        if sick:
+            word, kind = sick['word'], 'bad'
+        elif not on:
+            word, kind = 'Not running', ''
+        elif last.get(name, {}).get('result') == 'undone' and news:
+            word, kind = 'Update failed', 'bad'
+        elif name in paused:
+            word, kind = 'Paused', ''
+        elif news:
+            word, kind = 'Update ready', 'warn'
+        else:
+            word, kind = ('Up to date', 'go') if new.get('time') and name not in new.get('unknown', []) else ('Running', '')
+        out.append({'name': name, 'title': st.title, 'link': st.opts['link'], 'icon': st.opts['icon'], 'parts': parts, 'on': on,
+                    'word': word, 'kind': kind, 'news': news if on else None, 'paused': name in paused, 'last': last.get(name),
+                    'version': parts[0]['version'] if parts else ''})
+    first = {'bad': 0, 'warn': 1}  # what needs a look comes first
+    return sorted(out, key=lambda a: (not a['on'], first.get(a['kind'], 2), a['title'].lower()))
+
+
+def look_every_day(conf, cfg):
+    """Keeps the page current. Nothing is installed."""
+    while True:
+        time.sleep(600)
+        if time.time() - core.read_json(cfg.new_file, {}).get('time', 0) > 20 * 3600 and not core.running_now(cfg):
+            subprocess.run([sys.executable, TOOL, '--config', conf, 'look'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def next_run():
+    try:
+        p = subprocess.run(['systemctl', 'show', 'dockback.timer', '-p', 'NextElapseUSecRealtime', '--value', '--timestamp=unix'],
+                           capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    return int(p.stdout.strip()[1:]) if p.stdout.startswith('@') else None
+
+
+RESULTS = {'updated': ('Updated', 'go'), 'undone': ('Put back', 'bad'), 'error': ('Problem', 'bad'), 'skipped': ('Skipped', ''),
+           'went back': ('Went back', 'warn'), 'paused': ('Paused', ''), 'resumed': ('Resumed', '')}
+
+
+class Page:
+    """Builds the pages. Everything that comes from outside goes through e()."""
+
+    def __init__(self, cfg, job, csrf):
+        self.cfg, self.job, self.csrf = cfg, job, csrf
+        self.zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
+        self.busy = core.running_now(cfg) or (' '.join(job.args) if job.running() else None)
+
+    def when(self, t):
+        d = datetime.datetime.fromtimestamp(t).astimezone(self.zone)
+        days = (datetime.datetime.now(self.zone).date() - d.date()).days
+        day = {0: 'Today', 1: 'Yesterday', -1: 'Tomorrow'}.get(days) or (f'{d:%A}' if -7 < days < 0 else
+                                                                         f'{d.day} {d:%B}' + (f' {d.year}' if days > 300 else ''))
+        return f'{day} at {d:%H:%M}'
+
+    def copy_time(self, stamp):
+        return self.when(datetime.datetime.strptime(stamp, '%Y-%m-%d_%H%M%S').timestamp())
+
+    def button(self, text, action, style='', **values):
+        fields = ''.join(f'<input type="hidden" name="{k}" value="{e(v)}">' for k, v in values.items())
+        return (f'<form method="post" action="/do/{action}"><input type="hidden" name="csrf" value="{self.csrf}">{fields}'
+                f'<button class="{style}" {"disabled" if self.busy else ""}>{e(text)}</button></form>')
+
+    def doing(self, words):
+        cmd, _, rest = words.partition(' ')
+        with contextlib.suppress(core.Problem):
+            rest = self.cfg.stack(rest.split(' ')[0]).title if rest else ''
+        return {'look': 'Looking for updates', 'undo': f'Taking {rest} back', 'upgrade': f'Moving {rest} to its next big version',
+                'recover': 'Putting an app back'}.get(cmd, f'Updating {rest or "your apps"}') + '…'
+
+    def notices(self):
+        out = ''
+        if self.busy:
+            log = self.job.text() if self.job.running() else ''
+            last = e(log.splitlines()[-1]) if log else 'It carries on if you close this page.'
+            out = (f'<div class="note" data-busy role="status"><div class="row"><span class="spin"></span><strong>{e(self.doing(self.busy))}'
+                   f'</strong></div><p class="small soft">{last}</p>{self.details(log)}</div>')
+        elif self.cfg.journal.exists():
+            title = self.cfg.stack(core.read_json(self.cfg.journal, {})['stack']).title
+            out = (f'<div class="note bad" role="alert"><strong>{e(title)} needs you</strong><p>An update stopped halfway and the old version '
+                   'could not be put back. Updates wait until this is solved.</p>' + self.button('Try to put it back', 'recover', 'main') + '</div>')
+        elif self.job.ended and time.time() - self.job.ended < 600:
+            good = self.job.proc.returncode == 0
+            head = 'Done' if good else 'That did not work'
+            log = self.job.text()
+            out = (f'<div class="note {"go" if good else "bad"}" role="status"><strong>{head}</strong>'
+                   f'<p class="small">{e(log.splitlines()[-1]) if log else ""}</p>{self.details(log)}</div>')
+        return out
+
+    @staticmethod
+    def details(log):
+        return f'<details><summary class="small">Show what happened</summary><pre>{e(log)}</pre></details>' if log else ''
+
+    @staticmethod
+    def picture(app):
+        letter = e(app['title'][:1].upper())
+        img = f'<img src="{e(app["icon"])}" alt="" data-letter="{letter}" loading="lazy">' if app['icon'] else letter
+        return f'<div class="pic" aria-hidden="true">{img}</div>'
+
+    def majors(self, only=None):
+        rows = ''
+        for key, m in sorted(core.read_json(self.cfg.new_file, {}).get('majors', {}).items()):
+            name, _, service = key.partition('/')
+            if only not in (None, name):
+                continue
+            st = self.cfg.stack(name)
+            what = st.title if service == name else f'{st.title}: {service}'
+            if m['upgrade']:
+                more = f', one version at a time. The newest is {m["newest"]}' if m['newest'] > m['have'] + 1 else ''
+                side = f'<a class="button" href="/upgrade/{e(name)}/{e(service)}">Review version {m["have"] + 1}</a>'
+                text = f'You have {m["have"]}. Version {m["have"] + 1} is ready{more}.'
+            else:
+                side = '<span class="pill">By hand</span>'
+                text = f'You have {m["have"]}, and {m["newest"]} is out. Its data has to be converted by hand, so there is no button. No hurry.'
+            rows += f'<li><div><strong>{e(what)}</strong><p class="small soft">{text}</p></div>{side}</li>'
+        return f'<h2>Big versions waiting for you</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
+
+    def history_rows(self, rows, titles=True):
+        out = ''
+        for h in rows:
+            word, kind = RESULTS.get(h['result'], (h['result'], ''))
+            title = h['stack']
+            with contextlib.suppress(core.Problem):
+                title = self.cfg.stack(h['stack']).title
+            name = f'<strong>{e(title)}</strong>' if titles else ''
+            text = h['text'].removeprefix(h['stack'] + ' ')
+            if h['result'] == 'went back':
+                with contextlib.suppress(ValueError):
+                    text = 'to the copy from ' + self.copy_time(text.split()[-1])
+            out += (f'<li><div>{name}<p class="small">{e(text)}</p><p class="small soft">{self.when(h["time"])}</p></div>'
+                    f'<span class="pill {kind}">{e(word)}</span></li>')
+        return out
+
+    def home(self):
+        apps, new = overview(self.cfg), core.read_json(self.cfg.new_file, {})
+        ready = [a for a in apps if a['word'] == 'Update ready']
+        sick = [a for a in apps if a['kind'] == 'bad' and a['word'] != 'Update failed']
+        looked, coming = new.get('time'), next_run()
+        missed = [a['title'] for a in apps if a['name'] in new.get('unknown', [])]
+        if not apps:
+            head, sub = 'No apps yet', f'Dockback found no compose files in {self.cfg.stacks_dir}. Check stacks_dir in the settings.'
+        elif sick:
+            head = f'{sick[0]["title"]} is not well' if len(sick) == 1 else f'{len(sick)} apps are not well'
+            sub = 'An app that is unhealthy is not updated until it recovers.'
+        elif ready:
+            head, sub = f'{len(ready)} update{"s" * (len(ready) != 1)} ready', 'If one fails, its old version and data come back by themselves.'
+        elif looked and missed:
+            head, sub = 'No updates found', ''
+        elif looked:
+            head, sub = 'Everything is up to date', ''
+        else:
+            head, sub = 'Welcome aboard', 'Look for updates to see what is new. Nothing is installed until you say so.'
+        times = ' · '.join(([f'Looked {self.when(looked).lower()}'] if looked else []) +
+                           ([f'Next automatic update {self.when(coming)}'] if coming else ['Automatic updates are off']))
+        buttons = self.button(f'Update {len(ready)} app{"s" * (len(ready) != 1)}', 'update-all', 'main') if ready else ''
+        cards = ''.join(
+            f'<li><a class="card app" href="/app/{e(a["name"])}">{self.picture(a)}<div><strong>{e(a["title"])}</strong>'
+            f'<span class="small soft">{e(a["version"])}</span></div><span class="pill {a["kind"]}">{a["word"]}</span></a></li>' for a in apps)
+        recent = self.history_rows(self.cfg.history(limit=5))
+        return 'Apps', (
+            f'{self.notices()}<section class="card hero"><div><h1>{e(head)}</h1><p>{e(sub)}</p><p class="small soft">{e(times)}</p>'
+            + (f'<details><summary class="small">{len(missed)} app{"s" * (len(missed) != 1)} could not be checked</summary><p class="small soft">'
+               f'{e(", ".join(missed))}. The registry did not answer or allows no more requests for now. Dockback looks again '
+               'within a day.</p></details>' if missed else '') + '</div>'
+            f'<div class="row">{buttons}{self.button("Look for updates", "look", "" if ready else "main") if apps else ""}</div></section>'
+            f'{self.majors()}<div class="bar"><h2>Your apps</h2><input id="find" type="search" placeholder="Find an app" aria-label="Find an app"></div>'
+            f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No app with that name.</p>'
+            '<h2>Recently</h2><div class="card">' + (f'<ul class="list">{recent}</ul>' if recent else
+                                                     '<p class="soft">Nothing yet. Updates and what came of them show up here.</p>') + '</div>')
+
+    def app(self, name):
+        a = next((a for a in overview(self.cfg) if a['name'] == name), None)
+        if not a:
+            return None
+        st = self.cfg.stack(name)
+        failed = a['last'] and (a['last']['result'] in ('undone', 'went back') or 'already failed or was undone' in a['last']['text'])
+        actions = ''
+        if a['on']:
+            actions = self.button('Update now', 'update', 'main' if a['news'] else '', name=name)
+            if failed:
+                actions += self.button('Try the failed version again', 'again', name=name)
+        actions += self.button('Resume updates' if a['paused'] else 'Pause updates', 'resume' if a['paused'] else 'pause', name=name)
+        parts = ''.join(f'<li><div><strong>{e(p["service"])}</strong><p class="small soft">{e(p["version"])}</p></div>'
+                        f'<span class="pill {p["kind"]}">{p["word"]}</span></li>' for p in a['parts'])
+        copies = ''
+        for c in reversed(st.snapshots()):
+            what = ', '.join((f'{s} ' if len(a['parts']) > 1 else '') + core.version(st.tag(s, c)) for s in st.info(c)['images'])
+            copies += (f'<li><div><strong>{self.copy_time(c)}</strong><p class="small soft">{e(what)}</p></div>'
+                       f'<a class="button" href="/back/{e(name)}/{c}">Go back</a></li>')
+        rows = self.history_rows(self.cfg.history(name, 10), titles=False)
+        site = f'<a href="{e(a["link"])}" rel="noopener" target="_blank">Open {e(a["title"])}</a>' if a['link'].startswith('http') else ''
+        pause = '<p class="small soft">Paused: the automatic updates leave this app alone.</p>' if a['paused'] else ''
+        return a['title'], (
+            f'{self.notices()}<a href="/" class="small">All apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1>{site}</div>'
+            f'<span class="pill {a["kind"]}">{a["word"]}</span></div><div class="row">{actions}</div>{pause}{self.majors(name)}'
+            f'<h2>Running now</h2><div class="card"><ul class="list">{parts or "<li>Nothing is running.</li>"}</ul></div>'
+            '<h2>Saved copies</h2><div class="card">' + (f'<ul class="list">{copies}</ul>' if copies else
+                '<p class="soft">None yet. Dockback saves the version and its data just before each update.</p>') + '</div>'
+            '<h2>History</h2><div class="card">' + (f'<ul class="list">{rows}</ul>' if rows else '<p class="soft">Nothing yet.</p>') + '</div>')
+
+    def question(self, title, text, points, button, back):
+        items = ''.join(f'<li>{p}</li>' for p in points)
+        return title, (f'{self.notices()}<section class="card ask"><h1>{e(title)}</h1><p>{text}</p>'
+                       f'<ul>{items}</ul><div class="row">{button}<a class="button" href="{e(back)}">Cancel</a></div></section>')
+
+    def back(self, name, stamp):
+        st = self.cfg.stack(name)
+        if stamp not in st.snapshots():
+            return None
+        when = self.copy_time(stamp)
+        return self.question(f'Take {st.title} back?', f'It returns to how it was: <strong>{when}</strong>.', [
+            f'<strong>Anything {e(st.title)} saved after that is replaced</strong>, such as new settings and history.',
+            'The way it is now is saved first, so you can undo this.', 'It is offline while this runs.'],
+            self.button(f'Take {st.title} back', 'back', 'danger', name=name, copy=stamp), f'/app/{name}')
+
+    def upgrade(self, name, service):
+        st = self.cfg.stack(name)
+        old, new = st.next_major(service)
+        return self.question(f'Update {st.title} to the next big version?', f'<code>{e(old)}</code> becomes <code>{e(new)}</code>.', [
+            'Big versions can drop features or add-ons you use. Reading its release notes first is a good idea.',
+            'Its data is saved first. If the new version does not become healthy, the old one comes back by itself.',
+            'It is offline while this runs, and this can take a while.'],
+            self.button(f'Update {st.title}', 'upgrade', 'main', name=name, service=service), f'/app/{name}')
+
+    def history(self):
+        rows = self.history_rows(self.cfg.history(limit=200))
+        return 'History', f'{self.notices()}<h1>History</h1><br><div class="card">' + (
+            f'<ul class="list">{rows}</ul>' if rows else '<p class="soft">Nothing yet. Updates and what came of them show up here.</p>') + '</div>'
+
+
+def gate(title, text, form):
+    return title, f'<div class="gate"><div class="card">{ICON}<h1>{e(title)}</h1><p class="soft">{text}</p>{form}</div></div>'
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version, sys_version, timeout = 'dockback', '', 30
+    conf = login = job = None
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, body, code=200, kind='text/html; charset=utf-8', **headers):
+        body = body.encode()
+        self.send_response(code)
+        base = {'Content-Type': kind, 'Content-Length': len(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                # not "no-referrer": browsers would then leave the Origin out, and it is checked on every action
+                'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Cross-Origin-Opener-Policy': 'same-origin',
+                'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
+                                           "img-src 'self' https:; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
+        for k, v in (base | {k.replace('_', '-'): v for k, v in headers.items()}).items():
+            self.send_header(k, str(v))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def go(self, where, **headers):
+        self.answer('', 303, Location=where, **headers)
+
+    def page(self, title, body, code=200, nav=True):
+        links = ''
+        if nav:
+            here = lambda p: ' aria-current="page"' if self.path == p else ''  # noqa: E731
+            links = (f'<header><div><a class="brand" href="/">{ICON}Dockback</a><nav><a href="/"{here("/")}>Apps</a>'
+                     f'<a href="/history"{here("/history")}>History</a><form method="post" action="/logout"><input type="hidden" name="csrf" '
+                     f'value="{self.session["csrf"]}"><button>Log out</button></form></nav></div></header>')
+        self.answer('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                    f'<title>{e(title)} · Dockback</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.json">'
+                    '<meta name="theme-color" content="#0d3b4c"><link rel="stylesheet" href="/style.css"><script src="/script.js" defer></script></head>'
+                    f'<body>{links}<main>{body}</main></body></html>', code)
+
+    def message(self, title, text, code):
+        self.page(*gate(title, e(text), '<p><br><a class="button" href="/">Back to your apps</a></p>'), code=code, nav=False)
+
+    @property
+    def cookie(self):
+        return '__Host-dockback' if self.cfg.web['url'].startswith('https:') else 'dockback'
+
+    def token(self):
+        try:
+            c = http.cookies.SimpleCookie(self.headers.get('Cookie', '')).get(self.cookie)
+        except http.cookies.CookieError:
+            return None
+        return c.value if c else None
+
+    def set_cookie(self, token, age):
+        secure = '; Secure' if self.cfg.web['url'].startswith('https:') else ''
+        return f'{self.cookie}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}'
+
+    def start(self):
+        """True when the request may go on. Checking the host stops other sites from reaching the page by its address."""
+        if self.path == '/healthz':
+            self.answer('ok', kind='text/plain')
+            return False
+        self.cfg = core.Config(self.conf)
+        if self.headers.get('Host', '').lower() != urllib.parse.urlsplit(self.cfg.web['url']).netloc.lower():
+            self.answer('Wrong address. Open the url from the [web] settings.', 421, 'text/plain')
+            return False
+        self.session = self.login.session(self.token())
+        return True
+
+    def guard(self, handle):
+        try:
+            if self.start():
+                handle()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+        except core.Problem as x:
+            self.message('That did not work', str(x), 400)
+        except Exception as x:
+            core.log(f'web page: {type(x).__name__}: {x}')
+            self.message('Something went wrong', 'The page could not be made. The details are in the log of dockback-web.', 500)
+
+    def do_GET(self):
+        self.guard(self.get)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        self.guard(self.post)
+
+    def get(self):
+        url = urllib.parse.urlsplit(self.path)
+        path = [urllib.parse.unquote(p) for p in url.path.strip('/').split('/')]
+        files = {'/style.css': (CSS, 'text/css'), '/script.js': (SCRIPT, 'text/javascript'), '/icon.svg': (ICON, 'image/svg+xml'),
+                 '/manifest.json': (json.dumps({'name': 'Dockback', 'display': 'standalone', 'start_url': '/', 'theme_color': '#0d3b4c',
+                                                'background_color': '#0d3b4c', 'icons': [{'src': '/icon.svg', 'sizes': 'any'}]}), 'application/json')}
+        if url.path in files:
+            return self.answer(files[url.path][0], kind=files[url.path][1])
+        if url.path == '/setup':
+            return self.setup_page(urllib.parse.parse_qs(url.query).get('code', [''])[0])
+        if not self.session:
+            return self.login_page()
+        page = Page(self.cfg, self.job, self.session['csrf'])
+        known = self.cfg.names()
+        found = None
+        if url.path == '/':
+            found = page.home()
+        elif url.path == '/history':
+            found = page.history()
+        elif len(path) > 1 and path[1] in known:
+            if path[0] == 'app' and len(path) == 2:
+                found = page.app(path[1])
+            elif path[0] == 'back' and len(path) == 3:
+                found = page.back(*path[1:])
+            elif path[0] == 'upgrade' and len(path) == 3:
+                found = page.upgrade(*path[1:])
+        if found:
+            self.page(*found)
+        else:
+            self.message('Nothing here', 'This page or app does not exist.', 404)
+
+    def login_page(self, wrong='', code=200):
+        discord = self.cfg.notify.get('alerts_file')
+        send = '<form method="post" action="/send-link"><button>{}</button></form>'
+        if not self.login.has_password():
+            text = ('First, choose a password. ' + ('Dockback can send you a private link on Discord for that.' if discord else
+                    'Run this on the server to get a private link for that:<br><code>sudo dockback-web setup-link</code>'))
+            return self.page(*gate('Welcome to Dockback', text, send.format('Send me the link') if discord else ''), code=code, nav=False)
+        form = (f'{f"""<p class="note bad small" role="alert">{e(wrong)}</p>""" if wrong else ""}<form method="post" action="/login">'
+                '<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus>'
+                '<button class="main">Log in</button></form>')
+        help_ = (send.format('Send me a new link') if discord else '<p class="small">Run <code>sudo dockback-web setup-link</code> on the server.</p>')
+        self.page(*gate('Dockback', 'Updates you can undo.', f'{form}<details><summary class="small">Forgot your password?</summary>{help_}</details>'),
+                  code=code, nav=False)
+
+    def setup_page(self, code, wrong=''):
+        if not self.login.link_ok(code):
+            return self.message('This link no longer works', 'It works once, for an hour. Ask for a new one on the login page.', 403)
+        self.page(*gate('Choose a password', f'At least {MIN_PASSWORD} characters. Your password manager can make one.',
+                        f'{f"""<p class="note bad small" role="alert">{e(wrong)}</p>""" if wrong else ""}<form method="post" action="/setup">'
+                        f'<input type="hidden" name="code" value="{e(code)}"><input type="hidden" name="username" value="dockback" autocomplete="username">'
+                        f'<label for="p">New password</label><input id="p" name="password" type="password" minlength="{MIN_PASSWORD}" maxlength="200" '
+                        'autocomplete="new-password" required autofocus><button class="main">Save and log in</button></form>'),
+                  code=400 if wrong else 200, nav=False)
+
+    def post(self):
+        if self.headers.get('Origin', '').lower() != '{0.scheme}://{0.netloc}'.format(urllib.parse.urlsplit(self.cfg.web['url'])).lower():
+            self.close_connection = True
+            return self.message('Not allowed', 'This request came from another site.', 403)
+        size = int(self.headers.get('Content-Length') or 0)
+        if not 0 <= size <= 10_000:
+            self.close_connection = True
+            return self.message('Not allowed', 'This request is too big.', 413)
+        form = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(size).decode('utf-8', 'replace'), keep_blank_values=True).items()}
+        if self.path == '/login':
+            if self.login.blocked():
+                return self.login_page('Too many wrong passwords. Wait five minutes.', 429)
+            token = self.login.log_in(form.get('password', '')[:200])
+            if not token:
+                return self.login_page('That password is not right.', 401)
+            return self.go('/', Set_Cookie=self.set_cookie(token, SESSION_DAYS * 86400))
+        if self.path == '/send-link':
+            return self.send_link()
+        if self.path == '/setup':
+            code, password = form.get('code', ''), form.get('password', '')
+            if not MIN_PASSWORD <= len(password) <= 200:
+                return self.setup_page(code, f'Use at least {MIN_PASSWORD} characters.')
+            if not self.login.set_password(code, password):
+                return self.setup_page('')
+            return self.go('/', Set_Cookie=self.set_cookie(self.login.new_session(), SESSION_DAYS * 86400))
+        if not self.session:
+            return self.go('/')
+        if not hmac.compare_digest(form.get('csrf', '').encode(), self.session['csrf'].encode()):
+            return self.message('Not allowed', 'This page was out of date. Go back and try again.', 403)
+        if self.path == '/logout':
+            self.login.log_out(self.token())
+            return self.go('/', Set_Cookie=self.set_cookie('', 0))
+        self.act(self.path.removeprefix('/do/'), form)
+
+    def send_link(self):
+        until = core.read_json(self.login.file, {}).get('link', {}).get('until', 0)
+        if until - time.time() < (LINK_MINUTES - 2) * 60:  # at most one message every two minutes
+            link = self.login.new_link(self.cfg)
+            core.send(self.cfg, 'alerts', core.embed('🔑 Choose your Dockback password 🔑', core.ORANGE, [
+                core.field('Link', link), core.field('Good to know', 'It works once, for an hour. If you did not ask for this, do nothing.')]))
+        self.message('Check Discord', 'The link is in the channel for alerts. It works once, for an hour.', 200)
+
+    def act(self, what, form):
+        name = form.get('name', '')
+        simple = {'look': ['look'], 'update-all': ['update'], 'recover': ['recover']}
+        if what in simple:
+            args, back = simple[what], '/'
+        elif name not in self.cfg.names():
+            return self.message('Nothing here', 'This app does not exist.', 404)
+        else:
+            back = f'/app/{name}'
+            if what in ('pause', 'resume'):
+                core.main(['--config', self.conf, what, name])
+                return self.go(back)
+            if what == 'back' and form.get('copy') not in self.cfg.stack(name).snapshots():
+                return self.message('Nothing here', 'This copy does not exist any more.', 404)
+            if what == 'upgrade':
+                self.cfg.stack(name).next_major(form.get('service', ''))  # refuses anything not in the settings
+            args = {'update': ['update', name], 'again': ['--again', 'update', name], 'back': ['undo', name, form.get('copy', '')],
+                    'upgrade': ['upgrade', name, form.get('service', '')]}.get(what)
+            if not args:
+                return self.message('Nothing here', 'There is no such action.', 404)
+        if core.running_now(self.cfg) or not self.job.start(*args):
+            return self.message('One moment', 'Dockback is still busy with something else. Try again when it is done.', 409)
+        time.sleep(0.4)  # so that the next page already shows it
+        self.go(back)
+
+
+def main(argv):
+    conf = '/etc/dockback.toml'
+    if argv[:1] == ['--config'] and len(argv) > 1:
+        conf, argv = argv[1], argv[2:]
+    cfg = core.Config(conf)
+    unknown = set(cfg.web) - {'url', 'listen', 'timezone'}
+    if unknown or not cfg.web.get('url'):
+        raise core.Problem(f'unknown settings in [web]: {", ".join(unknown)}' if unknown else 'the page needs "url" under [web] in the settings')
+    os.umask(0o077)
+    login = Login(cfg)
+    if argv == ['setup-link']:
+        print(login.new_link(cfg))
+        return 0
+    if argv:
+        sys.exit(__doc__)
+    Handler.conf, Handler.login, Handler.job = conf, login, Job(conf, cfg)
+    threading.Thread(target=look_every_day, args=(conf, cfg), daemon=True).start()
+    servers = []
+    for address in cfg.web.get('listen', ['127.0.0.1:8099']):
+        host, _, port = address.rpartition(':')
+        servers.append(http.server.ThreadingHTTPServer((host, int(port)), Handler))
+        core.log(f'listening on {address}, for {cfg.web["url"]}')
+    for s in servers[1:]:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        pass
+    except (core.Problem, OSError, KeyError) as x:
+        sys.exit(f'dockback-web: {x}')

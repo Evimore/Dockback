@@ -1,0 +1,14 @@
+[Unit]
+Description=The web page for Dockback
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/dockback-web
+Restart=on-failure
+RestartSec=5
+# Updates started from the page run in their own process, and must survive a restart of the page.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

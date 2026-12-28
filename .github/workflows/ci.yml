@@ -17,7 +17,7 @@ jobs:
       - run: pipx run ruff==0.17.8 check
       - run: systemd-analyze verify --man=no systemd/*.timer || true
       - run: sh -n .claude/git-hooks/*
-      - run: python3 -m unittest -v tests.test_messages
+      - run: python3 -m unittest -v tests.test_messages tests.test_web
 
   test:
     name: Test (${{ matrix.case }})
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [Good, Broken, SharedImage, CrashLoop, PowerCut, Database]
+        case: [Good, Broken, BigVersion, LookAndPause, SharedImage, CrashLoop, PowerCut, Database]
     steps:
       - uses: actions/checkout@v7
       - name: Update throwaway apps in real containers
