@@ -1,5 +1,5 @@
 [Unit]
-Description=Undo a Docker Compose stack update that was cut off
+Description=Roll back a Docker Compose stack update that was interrupted
 After=docker.service network-online.target
 Wants=network-online.target
 Requires=docker.service

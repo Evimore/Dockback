@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""dockback: update Docker Compose stacks, and put back the old version AND the old data if it fails.
+"""dockback: update Docker Compose stacks, and roll back the version AND the data if an update fails.
 
   dockback check  [STACK...]        show what would happen, change nothing
   dockback update [STACK...]        update the stacks that have something new
-  dockback list   [STACK...]        show the saved copies
-  dockback undo   STACK [COPY]      go back to a saved copy (default: the newest)
-  dockback look   [STACK...]        see what is new, without installing it
+  dockback list   [STACK...]        show the restore points
+  dockback undo   STACK [COPY]      roll back to a restore point (default: the newest)
+  dockback look   [STACK...]        check for updates, without installing them
   dockback upgrade STACK SERVICE    go to the next major version of a service with "upgrade" in the settings
   dockback pause  STACK             leave an app out of the scheduled updates
   dockback resume STACK             include it again
-  dockback recover                  finish or undo an update that was cut off (runs at boot)
+  dockback recover                  roll back an update that was interrupted (runs at boot)
   dockback test-message             send an example of each message, marked as a test
 
 Options: --config FILE (default /etc/dockback.toml), --yes (undo without asking),
-         --again (update: also try a version that failed or was undone before), --version
+         --again (update: also try a version that failed or was rolled back before),
+         --retry (update: when a registry does not answer, try those apps again for up to six hours), --version
 """
 import concurrent.futures
 import contextlib
@@ -39,10 +40,16 @@ COMPOSE_FILES = 'compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-com
 DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 3, 'enabled': True,
             'busy': '', 'watch': [], 'stop_timeout': 60, 'title': '', 'link': '', 'icon': ''}
 GREEN, ORANGE, GRAY, RED = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000
+NOT_RUNNING, FAILED_BEFORE = 'Not running', 'New version failed before'
+RETRY_MINUTES = 15, 60, 120, 180  # registries such as Docker Hub count requests over six hours
 
 
 class Problem(Exception):
     pass
+
+
+class Unreachable(Problem):
+    """A registry did not answer or allows no more requests. Nothing is wrong with the app: try again later."""
 
 
 def log(*a):
@@ -87,6 +94,8 @@ class Config:
         self.copies = pathlib.Path(raw['copies_dir'])
         self.min_free = raw.get('min_free_gb', 10) * 10**9
         self.notify = raw.get('notify', {})
+        if not re.fullmatch(r'(\d{15,20})?', str(self.notify.get('mention', ''))):
+            raise Problem('mention under [notify] must be a Discord user ID, in quotes: only digits')
         self.web = raw.get('web', {})
         self.defaults = DEFAULTS | raw.get('defaults', {})
         self.raw = raw.get('stacks', {})
@@ -331,6 +340,17 @@ class Stack:
             raise Problem(f'{ref} does not name the major version in use ({have}), so its next version is unknown')
         return ref, f'{name}:{m[1]}{have + 1}{m[3]}'
 
+    def news(self, now):
+        """Services whose tag points at another image in the registry than the one in use."""
+        found = []
+        for s, ref in self.services().items():
+            if s in now:
+                image = json.loads(run('docker', 'image', 'inspect', now[s]['Image']))[0]
+                there = newest_digest(ref)
+                if there != image['Id'] and not any(d.endswith('@' + there) for d in image.get('RepoDigests') or []):
+                    found.append(s)
+        return found
+
     def compose_with(self, old, new):
         text, n = re.subn(rf'^(\s*image:\s*["\']?){re.escape(old)}(?=["\']?\s*(#.*)?$)', lambda m: m[1] + new,
                           self.file.read_text(), flags=re.M)
@@ -347,37 +367,40 @@ class Stack:
         refs = self.services()
         images = {s: {'ref': refs[s], 'id': c['Image']} for s, c in before.items() if s in refs}
         if not images:
-            return 'skipped', 'it is not running'
+            return 'skipped', NOT_RUNNING
         sick = [s for s, c in before.items() if c['State'].get('Restarting') or
                 (c['State'].get('Health') or {}).get('Status') == 'unhealthy']
         if sick:
-            return 'skipped', f'{", ".join(sick)} was already unhealthy or crashing'
+            return 'skipped', f'{", ".join(sick)} {"are" if len(sick) > 1 else "is"} unhealthy'
         if self.busy():
-            return 'skipped', 'it was busy'
+            return 'skipped', 'App is busy'
         old_ref, new_ref = self.next_major(upgrade) if upgrade else (None, None)
         compose = self.compose_with(old_ref, new_ref) if upgrade else None
         stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
+        if not upgrade and not self.news(before):
+            return 'same', ''  # found out without a download, which registries limit
         for s, i in images.items():
             run('docker', 'tag', i['id'], self.tag(s, stamp))
         keep_tags = False
         try:
-            if upgrade:
-                run('docker', 'pull', '-q', new_ref, timeout=3600)
-            else:
-                self.compose('pull', '-q', *images, timeout=3600)
+            with asking_a_registry():
+                if upgrade:
+                    run('docker', 'pull', '-q', new_ref, timeout=3600)
+                else:
+                    self.compose('pull', '-q', *images, timeout=3600)
             new = {s: image_id(new_ref if i['ref'] == old_ref else i['ref']) for s, i in images.items()}
             changed = [s for s in images if new[s] != images[s]['id']]
             if not changed:
                 return 'same', ''
+            self.changes = [(s, version(images[s]['id']), version(new[s])) for s in changed]
             bad = self.cfg.state().get('failed', {}).get(self.name, [])
             if not (again or upgrade) and any(new[s] in bad for s in changed):
                 self.point_back(images)
-                return 'skipped', 'the newest version is one that already failed or was undone here'
+                return 'skipped', FAILED_BEFORE
             size = sum(int(run('du', '-sxB1', p, timeout=1800).split()[0]) for p in self.sources().values())
             if shutil.disk_usage(self.cfg.copies).free < size + self.cfg.min_free:
                 self.point_back(images)
-                return 'skipped', 'there is not enough free space for a copy of its data'
-            self.changes = [(s, version(images[s]['id']), version(new[s])) for s in changed]
+                return 'skipped', 'Not enough disk space for a restore point'
             text = ', '.join(f'{s} {a} → {b}' for s, a, b in self.changes)
             keep_tags = True
             self.swap(stamp, images, new, sorted(before), compose)
@@ -404,12 +427,12 @@ class Stack:
         write_json(self.cfg.journal, job)
         started = False
         try:
-            log(f'{self.name}: stopping and copying')
+            log(f'{self.name}: saving data')
             self.compose('stop', '-t', self.opts['stop_timeout'], timeout=self.opts['stop_timeout'] * 5 + 60)
             if self.running():
                 raise Problem('it did not stop')
             self.copy(stamp, images, wanted)
-            log(f'{self.name}: starting the new version')
+            log(f'{self.name}: starting new version')
             if compose:
                 self.write_compose(compose)
             started = True
@@ -418,7 +441,7 @@ class Stack:
             if why:
                 raise Problem(why)
         except Exception as e:
-            log(f'{self.name}: {e}. Putting the old version and data back')
+            log(f'{self.name}: rolling back: {e}')
             if started:  # otherwise the new version never ran, so it is not to blame
                 self.mark_failed([i for s, i in new.items() if i != images[s]['id']])
             self.roll_back(job)
@@ -465,8 +488,10 @@ class Stack:
                'wanted': sorted(now)}
         write_json(self.cfg.journal, job)
         try:
+            log(f'{self.name}: saving data')
             self.compose('stop', '-t', self.opts['stop_timeout'])
             self.copy(safety, current, job['wanted'])
+            log(f'{self.name}: rolling back')
             self.restore(stamp)
             self.start_old(target['images'], stamp, target['wanted'])
             why = self.wait(target['wanted'])
@@ -474,7 +499,7 @@ class Stack:
                 raise Problem(why)
         except Exception as e:
             self.roll_back(job)
-            raise Problem(f'could not go back to {stamp} ({e}), so everything is as it was before') from e
+            raise Problem(f'Rollback to {stamp} failed, nothing changed: {e}') from e
         self.cfg.journal.unlink()
         good = [i['id'] for i in target['images'].values()]
         self.mark_failed([i['id'] for i in current.values()], good)
@@ -485,10 +510,29 @@ class Undone(Exception):
     pass
 
 
+class Busy(Problem):
+    pass
+
+
 # --- bigger versions that wait for a person
 
+NO_ANSWER = re.compile(r'toomanyrequests|too many requests|rate.?limit|time.?out|timed out|connection (refused|reset)|no such host|'
+                       r'unexpected EOF|server misbehaving|unreachable|\b50[0234]\b', re.I)
 MANIFESTS = ', '.join(['application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
                        'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'])
+
+
+@contextlib.contextmanager
+def asking_a_registry():
+    """Tells a docker command that got no answer apart from one that failed."""
+    try:
+        yield
+    except subprocess.TimeoutExpired as e:
+        raise Unreachable('the registry took too long') from e
+    except Problem as e:
+        if NO_ANSWER.search(str(e)):
+            raise Unreachable(str(e)) from e
+        raise
 
 
 def newest_digest(ref):
@@ -522,11 +566,12 @@ def newest_digest(ref):
             digest = ask()
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
         if getattr(e, 'code', None) == 429:
-            raise Problem(f'{host} allows no more requests for now. Try again in a few hours.') from e
+            raise Unreachable(f'{host} allows no more requests for now. Try again in a few hours.') from e
         if getattr(e, 'code', None) not in (401, 403):
-            raise Problem(f'{server} did not answer for {ref}: {e}') from e
+            raise (Problem if getattr(e, 'code', None) == 404 else Unreachable)(f'{server} did not answer for {ref}: {e}') from e
         digest = None  # a private image: docker knows how to log in
-    return digest or run('docker', 'buildx', 'imagetools', 'inspect', ref, '--format', '{{.Manifest.Digest}}', timeout=60)
+    with asking_a_registry():
+        return digest or run('docker', 'buildx', 'imagetools', 'inspect', ref, '--format', '{{.Manifest.Digest}}', timeout=60)
 
 
 def major(config, env):
@@ -545,27 +590,47 @@ def bigger(st, w, known):
     return have, known[key][1]
 
 
+def seen(cfg, ok, failed):
+    """Remember when each app was last checked, and say so when one hasn't been for a week."""
+    now, week, names, state = time.time(), 7 * 86400, cfg.names(), cfg.state()
+    checked = {k: v for k, v in state.get('checked', {}).items() if k.split('/')[0] in names}
+    for key in failed:
+        checked.setdefault(key, now)  # counts from the first try
+    checked |= dict.fromkeys(ok, now)
+    late = [k for k in failed if now - checked[k] > week]
+    told = {k: v for k, v in state.get('late_told', {}).items() if k in checked and k not in ok}
+    new = [k for k in late if now - told.get(k, 0) > week]
+    write_json(cfg.state_file, state | {'checked': checked, 'late_told': told | dict.fromkeys(new, now)})
+    if new:
+        titles = sorted({cfg.stack(k.split('/')[0]).title for k in new})
+        send(cfg, 'updates', late_embed(titles), mention=True)
+    return late
+
+
 def newer_majors(cfg, stacks):
     """For each 'watch' line, say once when there is a bigger major version. The web page keeps showing it."""
     out, state, found = [], cfg.state(), {}
     told, new = state.setdefault('told', {}), read_json(cfg.new_file, {})
     known, before = new.setdefault('known', {}), new.get('majors', {})
+    ok, failed = [], []
     for st in stacks:
         for w in st.opts['watch']:
             key = f"{st.name}/{w.get('service')}"
             try:
                 a, b = bigger(st, w, known)
+                ok.append(key)
                 if b > a:
                     found[key] = {'have': a, 'newest': b, 'upgrade': bool(w.get('upgrade'))}
                     if told.get(key) != b:
-                        out.append(field(f"{st.title}: {w['service']}", f'Version **{b}** is out, you have **{a}**'))
+                        out.append(field(f"{st.title}: {w['service']}", f'`{a}` → `{b}`'))
                         told[key] = b
             except Exception as e:
-                log(f'{key}: could not check for a bigger version: {e}')
+                log(f'{key}: could not check for a major upgrade: {e}')
                 if key in before:
                     found[key] = before[key]  # still true, as far as we know
-                out.append(field(f"{st.title}: {w.get('service')}", f'Could not check for a bigger version ({type(e).__name__})'))
+                failed.append(key)
     write_json(cfg.state_file, state)
+    seen(cfg, ok, failed)
     names, all_names = {st.name for st in stacks}, cfg.names()  # apps that are gone are dropped
     write_json(cfg.new_file, new | {'majors': {k: v for k, v in new.get('majors', {}).items()
                                                if k.split('/')[0] in all_names and k.split('/')[0] not in names} | found})
@@ -574,36 +639,29 @@ def newer_majors(cfg, stacks):
 
 def look(cfg, names):
     """Compare the images in use with the registries, without downloading them."""
-    def services_with_news(name):
-        st = cfg.stack(name)
-        now = st.running()
-        found = []
-        for s, ref in st.services().items():
-            if s in now:
-                image = json.loads(run('docker', 'image', 'inspect', now[s]['Image']))[0]
-                there = newest_digest(ref)
-                if there != image['Id'] and not any(d.endswith('@' + there) for d in image.get('RepoDigests') or []):
-                    found.append(s)
-        return found
+    if not read_json(cfg.new_file, {}).get('time'):
+        names = []  # the first check covers everything, so that "time" is true for every app
 
     new = read_json(cfg.new_file, {})
     stacks = [st for st in map(cfg.stack, names or cfg.names()) if st.opts['enabled']]
     updates = {} if not names else {k: v for k, v in new.get('updates', {}).items() if k not in names}
-    unknown = []
+    unknown = [n for n in new.get('unknown', []) if names and n not in names]
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
-        for st, job in [(st, pool.submit(services_with_news, st.name)) for st in stacks]:
+        for st, job in [(st, pool.submit(lambda st: st.news(st.running()), st)) for st in stacks]:
             try:
                 if found := job.result():
                     updates[st.name] = found
-                    log(f'{st.name}: something new for {", ".join(found)}')
+                    log(f'{st.name}: update available for {", ".join(found)}')
             except Exception as e:
                 unknown.append(st.name)
                 if st.name in new.get('updates', {}):
                     updates[st.name] = new['updates'][st.name]  # still true, as far as we know
-                log(f'{st.name}: could not look: {e}')
-    write_json(cfg.new_file, new | {'time': int(time.time()), 'updates': updates, 'unknown': unknown})
+                log(f'{st.name}: check failed: {e}')
+    write_json(cfg.new_file, new | {'time': new['time'] if names else int(time.time()), 'updates': updates, 'unknown': unknown})
+    seen(cfg, [st.name for st in stacks if st.name not in unknown], [st.name for st in stacks if st.name in unknown])
     newer_majors_quietly(cfg, stacks)
-    log(f'Could not look at {len(unknown)} of {len(stacks)} apps.' if unknown else 'Finished looking.')
+    missed = sum(st.name in unknown for st in stacks)
+    log(f'{missed} of {len(stacks)} apps not checked' if missed else 'Check finished')
 
 
 def newer_majors_quietly(cfg, stacks):
@@ -639,8 +697,8 @@ def app_embed(st, title, color, *fields):
 
 
 def undone_embed(st, reason):
-    return app_embed(st, f'❌ {st.title} could not be updated ❌', RED, field('Tried', versions(st)),
-                     field('Now', 'The old version and its data are back, and it is running.'), field('Reason', reason))
+    return app_embed(st, f'❌ {st.title} update failed ❌', RED, field('Version', versions(st)),
+                     field('Status', 'Rolled back. Running.'), field('Reason', reason))
 
 
 def updated_embed(fields):
@@ -649,8 +707,11 @@ def updated_embed(fields):
 
 
 def waiting_embed(fields, page=''):
-    return embed('⏳ Bigger versions are waiting for you ⏳', ORANGE, fields,
-                 'These are never installed by themselves.' + (f' Review them at {page}' if page else ''))
+    return embed('⏳ Major upgrades available ⏳', ORANGE, fields, f'Review at {page}' if page else 'Not installed automatically.')
+
+
+def late_embed(titles):
+    return embed('⚠️ Not checked for a week ⚠️', ORANGE, [field(t, 'Registry limit reached or no answer') for t in titles])
 
 
 def split(e):
@@ -666,29 +727,37 @@ def split(e):
     return parts
 
 
-def send(cfg, kind, *embeds):
-    """Post to a Discord webhook. The address is read from a file, so it is not in the settings."""
+def send(cfg, kind, *embeds, mention=False):
+    """Post to a Discord webhook. The address is read from a file, so it is not in the settings.
+
+    'mention' pings the person from the settings, also in a muted channel. Returns whether it arrived."""
     f = cfg.notify.get(kind + '_file')
     if not f:
-        return
+        return False
     try:
         url = pathlib.Path(f).read_text().strip()
         now = datetime.datetime.now(datetime.UTC).isoformat()
+        who = cfg.notify.get('mention') if mention else None
         for part in [p for e in embeds for p in split(e)]:
-            body = {'username': 'Dockback', 'embeds': [part | {'timestamp': now}]}
+            body = {'username': 'Dockback', 'embeds': [part | {'timestamp': now}], 'allowed_mentions': {'parse': []}}
+            if who:
+                body |= {'content': f'<@{who}>', 'allowed_mentions': {'users': [who]}}
+                who = None  # once is enough
             if cfg.notify.get('avatar'):
                 body['avatar_url'] = cfg.notify['avatar']
             req = urllib.request.Request(url, json.dumps(body).encode(),
                                          {'Content-Type': 'application/json', 'User-Agent': 'dockback'})
             urllib.request.urlopen(req, timeout=20).read()
+        return True
     except Exception as e:
         log(f'could not send the {kind} message: {type(e).__name__}')
+        return False
 
 
 def send_examples(cfg):
     """One example of each message, about apps from the settings, with made-up versions."""
     def example(e):
-        return e | {'title': '🧪 TEST: ' + e['title'], 'description': '**Only an example. Nothing happened to this app.**'}
+        return e | {'title': '🧪 TEST: ' + e['title'], 'description': '**Example only. Nothing changed.**'}
 
     apps = []
     for name in cfg.names():
@@ -699,8 +768,9 @@ def send_examples(cfg):
     if not apps:
         raise Problem('the examples need at least one app with a "link" in the settings')
     send(cfg, 'updates', example(updated_embed([app_field(st, versions(st)) for st in apps[:3]])),
-         example(embed('✅ All apps are up to date ✅', GREEN)),
-         example(waiting_embed([field(apps[0].title, 'Version **2** is out, you have **1**')])))
+         example(embed('✅ All apps up to date ✅', GREEN)),
+         example(late_embed([apps[0].title])))
+    send(cfg, 'updates', example(waiting_embed([field(apps[0].title, '`1` → `2`')])), mention=True)
     send(cfg, 'alerts', example(undone_embed(apps[0], 'app is unhealthy')))
 
 
@@ -710,7 +780,7 @@ def lock(cfg, what):
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Problem('another dockback is already running') from None
+            raise Busy('another dockback is already running') from None
         f.truncate(0)
         f.write(what)  # for the web page
         f.flush()
@@ -735,18 +805,40 @@ def recover(cfg):
         return
     job = json.loads(cfg.journal.read_text())
     st = cfg.stack(job['stack'])
-    log(f"{st.name}: an update was cut off, putting the old version back")
+    log(f"{st.name}: rolling back: the update was interrupted")
     st.roll_back(job)
-    cfg.record(st.name, 'undone', 'It was cut off, so the old version and data were put back.')
-    send(cfg, 'alerts', app_embed(st, f'⚡ An update of {st.title} was cut off ⚡', ORANGE,
-                                  field('Now', 'The old version and its data are back, and it is running.')))
+    cfg.record(st.name, 'undone', 'Interrupted')
+    send(cfg, 'alerts', app_embed(st, f'⚡ {st.title} update interrupted ⚡', ORANGE,
+                                  field('Status', 'Rolled back. Running.')))
 
 
-def cmd_update(cfg, names, again=False, upgrade=None):
+def update_and_retry(cfg):
+    """The scheduled run. Others can use dockback while this waits for a registry."""
+    failed, left, tries = False, None, 0
+    while True:
+        try:
+            with lock(cfg, 'update'):
+                last = tries == len(RETRY_MINUTES)
+                code, left = cmd_update(cfg, [], only=left, last=last)
+                failed = failed or bool(code)
+        except Busy:
+            log('busy with something else')
+        if left == [] or cfg.journal.exists() or tries == len(RETRY_MINUTES):
+            return int(failed or left is None)
+        log(f'trying {"again" if left is None else ", ".join(left) + " again"} in {RETRY_MINUTES[tries]} minutes')
+        time.sleep(RETRY_MINUTES[tries] * 60)
+        tries += 1
+
+
+def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True):
+    """Returns the exit code and the apps that could not be checked. 'only' is what is left to do of a scheduled run, and
+    'last' says that they will not be tried again."""
     recover(cfg)
     paused = [] if names else cfg.paused()
-    done, skipped, waiting, alerts, stacks = [], [], [], [], []
+    done, skipped, waiting, alerts, stacks, left, checked = [], [], [], [], [], [], []
     for name in names or cfg.names():
+        if only is not None and name not in only:
+            continue
         st = None
         try:
             st = cfg.stack(name)
@@ -759,16 +851,30 @@ def cmd_update(cfg, names, again=False, upgrade=None):
                 continue
             stacks.append(st)
             result, text = st.update(again, upgrade)
+        except Unreachable as e:
+            if not cfg.journal.exists():
+                log(f'{name}: not checked: {e}')
+                left.append(name)
+                new = read_json(cfg.new_file, {})
+                write_json(cfg.new_file, new | {'unknown': sorted({*new.get('unknown', []), name})})
+                if names:
+                    cfg.record(name, 'error', str(e))
+                continue
+            result, text = 'error', str(e)
         except Exception as e:
             result, text = 'error', str(e)
-        log(f'{name}: {result} {text}')
-        quiet = result == 'same' or text == 'it is not running'
+        log(f'{name}: {result} {text.removeprefix(name + " ")}')
+        quiet = result == 'same' or text == NOT_RUNNING
         if not quiet:
             cfg.record(name, result, text)
-        if result in ('same', 'updated'):
+        failed = result == 'undone' or text == FAILED_BEFORE
+        if result in ('same', 'updated') or failed and not upgrade:  # for the web page
             new = read_json(cfg.new_file, {})
-            if new.get('updates', {}).pop(name, None):
-                write_json(cfg.new_file, new)
+            updates = {k: v for k, v in new.get('updates', {}).items() if k != name}
+            if failed:
+                updates[name] = [s for s, _, _ in st.changes]
+            write_json(cfg.new_file, new | {'updates': updates, 'unknown': [n for n in new.get('unknown', []) if n != name]})
+            checked.append(name)
         stuck = cfg.journal.exists()
         if result == 'updated':
             done.append(app_field(st, versions(st)))
@@ -776,29 +882,32 @@ def cmd_update(cfg, names, again=False, upgrade=None):
             alerts.append(undone_embed(st, text.split(': ', 1)[-1]))
         elif result == 'error':
             title = st.title if st else name
-            now = ('**It may be down and needs a person.** I stopped here, so the apps after it were not updated.'
-                   if stuck else 'Nothing was changed.')
-            head = f'🚨 {title} needs you 🚨' if stuck else f'❌ {title} could not be checked for updates ❌'
-            fields = field('Now', now), field('Reason', text)
+            now = '**May be down.** Updates are on hold.' if stuck else 'Not changed.'
+            head = f'🚨 {title} needs attention 🚨' if stuck else f'❌ {title} update failed ❌'
+            fields = field('Status', now), field('Reason', text)
             alerts.append(app_embed(st, head, RED, *fields) if st else embed(head, RED, fields))
         elif result == 'skipped' and not quiet:
-            skipped.append(app_field(st, f'Not updated, because {text}.'))
+            skipped.append(app_field(st, text))
         if stuck:
             break
     else:
         waiting = newer_majors(cfg, stacks)
-    if not names:
+    if not names and only is None:
         write_json(cfg.state_file, cfg.state() | {'last_run': int(time.time())})
     if done:
         send(cfg, 'updates', updated_embed(done))
-    elif not names and not alerts:
-        send(cfg, 'updates', embed('✅ All apps are up to date ✅', GREEN))
+    elif not names and not alerts and not left:
+        send(cfg, 'updates', embed('✅ All apps up to date ✅', GREEN))
+    late = seen(cfg, checked, left)
+    if left and not names and last and (soon := [n for n in left if n not in late]):
+        send(cfg, 'updates', embed('⚠️ Apps not checked ⚠️', ORANGE, [field(cfg.stack(n).title, 'Registry limit reached or no answer') for n in soon],
+                                   'Checked again at the next auto-update.'))
     if skipped:
-        send(cfg, 'updates', embed('⏭️ Skipped this time ⏭️', GRAY, skipped))
+        send(cfg, 'updates', embed('⏭️ Updates skipped ⏭️', GRAY, skipped))
     if waiting:
-        send(cfg, 'updates', waiting_embed(waiting, cfg.web.get('url')))
+        send(cfg, 'updates', waiting_embed(waiting, cfg.web.get('url')), mention=True)
     send(cfg, 'alerts', *alerts)
-    return 1 if alerts else 0
+    return int(bool(alerts or left and names)), left
 
 
 def cmd_undo(cfg, names, yes):
@@ -809,8 +918,8 @@ def cmd_undo(cfg, names, yes):
     copies = st.snapshots()
     stamp = names[1] if len(names) > 1 else (copies[-1] if copies else None)
     if stamp not in copies:
-        raise Problem(f'no such copy for {st.name}. Available: {", ".join(copies) or "none"}')
-    print(f'{st.name} goes back to {stamp}. Anything it saved since then is replaced, but copied first.', flush=True)
+        raise Problem(f'no such restore point for {st.name}. Available: {", ".join(copies) or "none"}')
+    print(f'{st.name} rolls back to {stamp}. Newer changes are replaced. The current state is saved first.', flush=True)
     if not yes and input('Type yes to continue: ').strip().lower() != 'yes':
         return 1
     try:
@@ -819,6 +928,8 @@ def cmd_undo(cfg, names, yes):
         cfg.record(st.name, 'error', str(e))
         raise
     cfg.record(st.name, 'went back', f'to the copy {stamp}')
+    with contextlib.suppress(Exception):
+        look(cfg, [st.name])  # so that the web page does not call an old version up to date
     print(f'Done. To reverse this: dockback undo {st.name} {safety}')
     return 0
 
@@ -854,7 +965,7 @@ def cmd_list(cfg, names):
 
 
 def main(argv):
-    conf, yes, again = '/etc/dockback.toml', False, False
+    conf, yes, again, retry = '/etc/dockback.toml', False, False, False
     args = []
     it = iter(argv)
     for a in it:
@@ -864,6 +975,8 @@ def main(argv):
             yes = True
         elif a == '--again':
             again = True
+        elif a == '--retry':
+            retry = True
         elif a == '--version':
             print('dockback', VERSION)
             return 0
@@ -886,20 +999,25 @@ def main(argv):
         paused = set(cfg.paused()) - {name} | ({name} if cmd == 'pause' else set())
         write_json(cfg.paused_file, sorted(paused))
         cfg.record(name, 'paused' if cmd == 'pause' else 'resumed', '')
+    elif cmd == 'update' and retry and not names:
+        return update_and_retry(cfg)
     elif cmd in ('update', 'undo', 'recover', 'look') or cmd == 'upgrade' and len(names) == 2:
         with lock(cfg, ' '.join([cmd, *names])):
             if cmd == 'look':
                 look(cfg, names)
             elif cmd == 'update':
-                return cmd_update(cfg, names, again)
+                return cmd_update(cfg, names, again)[0]
             elif cmd == 'upgrade':
-                return cmd_update(cfg, names[:1], upgrade=names[1])
+                return cmd_update(cfg, names[:1], upgrade=names[1])[0]
             elif cmd == 'recover':
                 try:
                     recover(cfg)
                 except Exception as e:
-                    send(cfg, 'alerts', embed('🚨 An app needs you 🚨', RED, [
-                        field('What happened', 'An update was cut off, and the old version could not be put back.'),
+                    name = read_json(cfg.journal, {}).get('stack', 'An app')
+                    with contextlib.suppress(Problem):
+                        name = cfg.stack(name).title
+                    send(cfg, 'alerts', embed(f'🚨 {name} needs attention 🚨', RED, [
+                        field('Status', '**May be down.** Rollback failed. Updates are on hold.'),
                         field('Reason', str(e))]))
                     raise
             else:
@@ -913,6 +1031,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
     except KeyboardInterrupt:
-        sys.exit('dockback: stopped. If an update was under way, "dockback recover" puts the old version back.')
+        sys.exit('dockback: stopped. If an update was running, "dockback recover" rolls it back.')
     except (Problem, OSError, KeyError, tomllib.TOMLDecodeError, subprocess.TimeoutExpired) as e:
         sys.exit(f'dockback: {e}')

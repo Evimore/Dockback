@@ -28,12 +28,17 @@ git config core.hooksPath .claude/git-hooks   # once in every clone
 make check                                    # ruff and the tests that need no Docker
 python3 tests/demo.py                         # the web page with made-up apps
 sudo make test                                # real updates of throwaway apps, about a minute
+sudo make test-apart                          # the same in a separate Docker: use this on a machine whose containers are watched
 ```
 
 ## Writing style
 
 For docs, help text and messages: short, plain sentences, active voice, no jargon where a plain word
 works. Say what went wrong and what to do.
+
+On the page and in Discord: headings name the thing, buttons name the action, statuses are one to three words. No
+reassurance and no explanation of what is already visible. Always the same words: update, major upgrade, roll back,
+restore point, activity.
 
 ## Commits and pull requests
 

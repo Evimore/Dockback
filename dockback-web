@@ -22,6 +22,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import secrets
 import subprocess
 import sys
@@ -174,6 +175,10 @@ class Login:
             d['links'] = [*links, {'code': digest(code), 'until': time.time() + LINK_MINUTES * 60}]
         return f'{cfg.web["url"].rstrip("/")}/setup?code={code}'
 
+    def drop_link(self, link):
+        with self.store() as d:
+            d['links'] = [x for x in d.get('links', []) if x['code'] != digest(link.split('code=')[1])]
+
     def link_ok(self, code):
         return any(x['until'] > time.time() and hmac.compare_digest(x['code'], digest(code))
                    for x in core.read_json(self.file, {}).get('links', []))
@@ -223,13 +228,14 @@ class Login:
 
 class Job:
     def __init__(self, conf, cfg):
-        self.conf, self.log, self.proc, self.args, self.ended = conf, cfg.copies / 'web-job.log', None, [], None
+        self.conf, self.log, self.proc, self.args, self.started, self.ended = conf, cfg.copies / 'web-job.log', None, [], 0, None
         self.lock = threading.Lock()
 
     def start(self, *args):
         with self.lock:
             if self.running():
                 return False
+            self.started = int(time.time())
             with open(self.log, 'w') as f:
                 self.proc = subprocess.Popen([sys.executable, TOOL, '--config', self.conf, '--yes', *args], stdout=f,
                                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -277,7 +283,7 @@ def overview(cfg):
             if labels['com.docker.compose.project'] == name and labels.get('com.docker.compose.oneoff') != 'True':
                 state = c['State']
                 health = (state.get('Health') or {}).get('Status')
-                word, kind = (('Not running', '') if not state['Running'] else ('Keeps crashing', 'bad') if state.get('Restarting')
+                word, kind = (('Stopped', '') if not state['Running'] else ('Restarting', 'bad') if state.get('Restarting')
                               else ('Unhealthy', 'bad') if health == 'unhealthy' else ('Starting', 'warn') if health == 'starting'
                               else ('Healthy', 'go') if health else ('Running', 'go'))
                 image = images.get(c['Image'])
@@ -287,19 +293,21 @@ def overview(cfg):
         parts.sort(key=lambda p: (p['service'] != name, name not in p['image'], p['service']))
         on = any(p['on'] for p in parts)
         sick = next((p for p in parts if p['kind'] == 'bad'), None)
-        news = new.get('updates', {}).get(name)
+        news, result = new.get('updates', {}).get(name), last.get(name, {}).get('result')
         if sick:
             word, kind = sick['word'], 'bad'
         elif not on:
-            word, kind = 'Not running', ''
-        elif last.get(name, {}).get('result') == 'undone' and news:
+            word, kind = 'Stopped', ''
+        elif news and (result == 'undone' or result == 'skipped' and 'failed' in last[name]['text']):
             word, kind = 'Update failed', 'bad'
         elif name in paused:
             word, kind = 'Paused', ''
+        elif news and result == 'went back':
+            word, kind = 'Rolled back', ''  # to update again takes a click on its own page
         elif news:
-            word, kind = 'Update ready', 'warn'
+            word, kind = 'Update available', 'warn'
         else:
-            word, kind = ('Up to date', 'go') if new.get('time') and name not in new.get('unknown', []) else ('Running', '')
+            word, kind = ('Up to date', 'go') if new.get('time') and name not in new.get('unknown', []) else ('Not checked', '')
         out.append({'name': name, 'title': st.title, 'link': st.opts['link'], 'icon': st.opts['icon'], 'parts': parts, 'on': on,
                     'word': word, 'kind': kind, 'news': news if on else None, 'paused': name in paused, 'last': last.get(name),
                     'version': parts[0]['version'] if parts else ''})
@@ -308,11 +316,16 @@ def overview(cfg):
 
 
 def look_every_day(conf, cfg):
-    """Keeps the page current. Nothing is installed."""
+    """Keeps the page current: every app once a day, and those a registry did not answer for once an hour. Nothing is installed."""
+    tried = time.time()
     while True:
         time.sleep(600)
-        if time.time() - core.read_json(cfg.new_file, {}).get('time', 0) > 20 * 3600 and not core.running_now(cfg):
-            subprocess.run([sys.executable, TOOL, '--config', conf, 'look'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        new = core.read_json(cfg.new_file, {})
+        everything = time.time() - new.get('time', 0) > 20 * 3600
+        missed = [n for n in new.get('unknown', []) if n in cfg.names()] if time.time() - tried > 3600 else []
+        if (everything or missed) and not core.running_now(cfg):
+            tried = time.time()
+            subprocess.run([sys.executable, TOOL, '--config', conf, 'look', *([] if everything else missed)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def next_run():
@@ -324,8 +337,8 @@ def next_run():
     return int(p.stdout.strip()[1:]) if p.stdout.startswith('@') else None
 
 
-RESULTS = {'updated': ('Updated', 'go'), 'undone': ('Put back', 'bad'), 'error': ('Problem', 'bad'), 'skipped': ('Skipped', ''),
-           'went back': ('Went back', 'warn'), 'paused': ('Paused', ''), 'resumed': ('Resumed', '')}
+RESULTS = {'updated': ('Updated', 'go'), 'undone': ('Update failed', 'bad'), 'error': ('Error', 'bad'), 'skipped': ('Skipped', ''),
+           'went back': ('Rolled back', 'warn'), 'paused': ('Paused', ''), 'resumed': ('Resumed', '')}
 
 
 class Page:
@@ -336,18 +349,32 @@ class Page:
         self.zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
         self.busy = core.running_now(cfg) or (' '.join(job.args) if job.running() else None)
 
+    def apps(self):
+        """All apps, with the one that is being worked on marked as such: its containers say little halfway through."""
+        apps = overview(self.cfg)
+        if self.busy:
+            now = core.read_json(self.cfg.journal, {}).get('stack')
+            word = {'undo': 'Rolling back', 'recover': 'Rolling back', 'upgrade': 'Upgrading'}.get(self.busy.split(' ')[0], 'Updating')
+            for a in apps:
+                if a['name'] == now:
+                    a['word'], a['kind'] = word, 'warn'
+                    for p in a['parts']:
+                        p['word'], p['kind'] = word, 'warn'
+        return apps
+
     def title(self, name):
         """The name to show. The history can be about apps that are gone."""
         with contextlib.suppress(core.Problem):
             return self.cfg.stack(name).title
         return name
 
-    def when(self, t):
+    def when(self, t, inside=False):
+        """'inside' a sentence, today and tomorrow get no capital."""
         d = datetime.datetime.fromtimestamp(t).astimezone(self.zone)
         days = (datetime.datetime.now(self.zone).date() - d.date()).days
         day = {0: 'Today', 1: 'Yesterday', -1: 'Tomorrow'}.get(days) or (f'{d:%A}' if -7 < days < 0 else
                                                                          f'{d.day} {d:%B}' + (f' {d.year}' if days > 300 else ''))
-        return f'{day} at {d:%H:%M}'
+        return f'{day.lower() if inside and abs(days) < 2 else day}, {d:%H:%M}'
 
     def copy_time(self, stamp):
         return self.when(datetime.datetime.strptime(stamp, '%Y-%m-%d_%H%M%S').timestamp())
@@ -360,31 +387,69 @@ class Page:
     def doing(self, words):
         cmd, _, rest = words.partition(' ')
         rest = self.title(rest.split(' ')[0]) if rest else ''
-        return {'look': 'Looking for updates', 'undo': f'Taking {rest} back', 'upgrade': f'Moving {rest} to its next big version',
-                'recover': 'Putting an app back'}.get(cmd, f'Updating {rest or "your apps"}') + '…'
+        return {'look': f'Checking {rest} for updates' if rest else 'Checking for updates', 'undo': f'Rolling back {rest}',
+                'upgrade': f'Upgrading {rest}', 'recover': 'Rolling back'}.get(cmd, f'Updating {rest or "apps"}') + '…'
+
+    def local(self, log):
+        """The log has the server's clock, the page has the owner's."""
+        def shown(m):
+            t = datetime.datetime.combine(datetime.date.today(), datetime.time.fromisoformat(m[0]))
+            return f'{t.astimezone(self.zone):%H:%M:%S}'
+        return re.sub(r'^\d\d:\d\d:\d\d(?= )', shown, log, flags=re.M)
+
+    def step(self, log):
+        m = re.match(r'\S+ (\S+): (saving data|starting new version|rolling back)', log.splitlines()[-1] if log else '')
+        return f'{self.title(m[1])}: {m[2]}. ' if m else ''
+
+    def outcome(self):
+        """What the last action came to: headline, details, and whether it went well."""
+        good, log = self.job.proc.returncode == 0, self.job.text()
+        cmd, name = self.job.args[0], self.title(self.job.args[1]) if len(self.job.args) > 1 else ''
+        last = log.splitlines()[-1] if log else ''
+        if cmd == 'look' and good and name:
+            new, key = core.read_json(self.cfg.new_file, {}), self.job.args[1]
+            if key in new.get('unknown', []):
+                return f'{name} not checked', 'The registry limit was reached or it did not answer. Try again later.', False
+            return f'Update available for {name}' if key in new.get('updates', {}) else f'{name} is up to date', '', True
+        if cmd == 'look' and good:
+            return 'Check finished', '', True
+        if cmd == 'undo':
+            return (f'{name} rolled back', '', True) if good else (f'{name} rollback failed', last, False)
+        if cmd == 'recover' and good:
+            return 'Rollback finished', '', True
+        rows = [h for h in self.cfg.history(limit=200) if h['time'] >= self.job.started and h['result'] in ('updated', 'undone', 'error', 'skipped')]
+        if name and rows:
+            h = rows[0]
+            text = {'updated': 'updated', 'undone': 'update failed and was rolled back', 'skipped': 'update skipped'}.get(h['result'], 'update failed')
+            return f'{name} {text}', self.what(h), h['result'] == 'updated'
+        if rows:
+            n = [h['result'] for h in rows]
+            counts = (n.count('updated'), 'updated'), (n.count('undone') + n.count('error'), 'failed'), (n.count('skipped'), 'skipped')
+            return ', '.join(f'{c} {w}' for c, w in counts if c), '', good
+        missed = len(core.read_json(self.cfg.new_file, {}).get('unknown', []))
+        if good and missed and not name:
+            return f'{missed} app{"s" * (missed != 1)} not checked', 'The registry limit was reached or it did not answer.', False
+        return (f'{name} is up to date' if name else 'No new updates', '', True) if good else ('Action failed', last, False)
 
     def notices(self):
         out = ''
         if self.busy:
             log = self.job.text() if self.job.running() else ''
-            last = e(log.splitlines()[-1]) if log else 'It carries on if you close this page.'
             out = (f'<div class="note" data-busy role="status"><div class="row"><span class="spin"></span><strong>{e(self.doing(self.busy))}'
-                   f'</strong></div><p class="small soft">{last}</p>{self.details(log)}</div>')
+                   f'</strong></div><p class="small soft">{e(self.step(log))}You can close this page.</p>{self.details(log)}</div>')
         elif self.cfg.journal.exists():
             title = self.title(core.read_json(self.cfg.journal, {}).get('stack', 'An app'))
-            out = (f'<div class="note bad" role="alert"><strong>{e(title)} needs you</strong><p>An update stopped halfway and the old version '
-                   'could not be put back. Updates wait until this is solved.</p>' + self.button('Try to put it back', 'recover', 'main') + '</div>')
+            out = (f'<div class="note bad" role="alert"><strong>{e(title)} needs attention</strong><p>An update failed and could not be '
+                   'rolled back. Updates are on hold.</p>' + self.button('Retry rollback', 'recover', 'main') + '</div>')
         elif self.job.ended and time.time() - self.job.ended < 600:
-            good = self.job.proc.returncode == 0
-            head = 'Done' if good else 'That did not work'
-            log = self.job.text()
-            out = (f'<div class="note {"go" if good else "bad"}" role="status"><strong>{head}</strong>'
-                   f'<p class="small">{e(log.splitlines()[-1]) if log else ""}</p>{self.details(log)}</div>')
+            head, text, good = self.outcome()
+            out = (f'<div class="note {"go" if good else "bad"}" role="status"><strong>{e(head)}</strong>'
+                   f'<p class="small">{e(text)}</p>{self.details(self.job.text())}</div>')
         return out
 
-    @staticmethod
-    def details(log):
-        return f'<details><summary class="small">Show what happened</summary><pre>{e(log)}</pre></details>' if log else ''
+    def details(self, log):
+        log = self.local(log)
+        return f'<details><summary class="small">Details</summary><pre>{e(log)}</pre></details>' if log else ''
 
     @staticmethod
     def picture(app):
@@ -401,94 +466,106 @@ class Page:
             st = self.cfg.stack(name)
             what = st.title if service == name else f'{st.title}: {service}'
             if m['upgrade']:
-                more = f', one version at a time. The newest is {m["newest"]}' if m['newest'] > m['have'] + 1 else ''
-                side = f'<a class="button" href="/upgrade/{e(name)}/{e(service)}">Review version {m["have"] + 1}</a>'
-                text = f'You have {m["have"]}. Version {m["have"] + 1} is ready{more}.'
+                text = f'{m["have"]} → {m["have"] + 1}' + (f' (latest {m["newest"]})' if m['newest'] > m['have'] + 1 else '')
+                side = f'<a class="button" href="/upgrade/{e(name)}/{e(service)}" aria-label="Review {e(what)} upgrade">Review upgrade</a>'
             else:
-                side = '<span class="pill">By hand</span>'
-                text = f'You have {m["have"]}, and {m["newest"]} is out. Its data has to be converted by hand, so there is no button. No hurry.'
+                text, side = f'{m["have"]} → {m["newest"]}', '<span class="pill">Manual upgrade</span>'
             rows += f'<li><div><strong>{e(what)}</strong><p class="small soft">{text}</p></div>{side}</li>'
-        return f'<h2>Big versions waiting for you</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
+        return f'<h2>Major upgrades</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else ''
+
+    def what(self, h):
+        text = h['text'].removeprefix(h['stack'] + ' ')
+        if h['result'] == 'undone':
+            return text.replace(': ', '. Rolled back: ', 1) if ': ' in text else f'{text}. Rolled back.'.replace('..', '.')
+        if h['result'] == 'went back':
+            with contextlib.suppress(ValueError):
+                return 'Restore point: ' + self.copy_time(text.split()[-1])
+        return text
 
     def history_rows(self, rows, titles=True):
         out = ''
         for h in rows:
             word, kind = RESULTS.get(h['result'], (h['result'], ''))
             name = f'<strong>{e(self.title(h["stack"]))}</strong>' if titles else ''
-            text = h['text'].removeprefix(h['stack'] + ' ')
-            if h['result'] == 'went back':
-                with contextlib.suppress(ValueError):
-                    text = 'to the copy from ' + self.copy_time(text.split()[-1])
-            out += (f'<li><div>{name}<p class="small">{e(text)}</p><p class="small soft">{self.when(h["time"])}</p></div>'
+            out += (f'<li><div>{name}<p class="small">{e(self.what(h))}</p><p class="small soft">{self.when(h["time"])}</p></div>'
                     f'<span class="pill {kind}">{e(word)}</span></li>')
         return out
 
     def home(self):
-        apps, new = overview(self.cfg), core.read_json(self.cfg.new_file, {})
-        ready = [a for a in apps if a['word'] == 'Update ready']
+        apps, new = self.apps(), core.read_json(self.cfg.new_file, {})
+        ready, failed = ([a for a in apps if a['word'] == w] for w in ('Update available', 'Update failed'))
         sick = [a for a in apps if a['kind'] == 'bad' and a['word'] != 'Update failed']
         looked, coming = new.get('time'), next_run()
         missed = [a['title'] for a in apps if a['name'] in new.get('unknown', [])]
         if not apps:
-            head, sub = 'No apps yet', f'Dockback found no compose files in {self.cfg.stacks_dir}. Check stacks_dir in the settings.'
+            head, sub = 'No apps found', f'No compose files in {self.cfg.stacks_dir}. Check stacks_dir in the settings.'
         elif sick:
-            head = f'{sick[0]["title"]} is not well' if len(sick) == 1 else f'{len(sick)} apps are not well'
-            sub = 'An app that is unhealthy is not updated until it recovers.'
+            head = f'{sick[0]["title"]} is {sick[0]["word"].lower()}' if len(sick) == 1 else f'{len(sick)} apps are unhealthy'
+            sub = f'Updates skip {"it until it recovers" if len(sick) == 1 else "them until they recover"}.'
         elif ready:
-            head, sub = f'{len(ready)} update{"s" * (len(ready) != 1)} ready', 'If one fails, its old version and data come back by themselves.'
-        elif looked and missed:
-            head, sub = 'No updates found', ''
+            head, sub = f'{len(ready)} update{"s" * (len(ready) != 1)} available', ''
+        elif failed:
+            head, sub = f'{failed[0]["title"]} update failed' if len(failed) == 1 else f'{len(failed)} updates failed', 'Rolled back to the previous version.'
+        elif looked and (missed or any(a['news'] for a in apps)):
+            head, sub = 'No new updates', ''
         elif looked:
-            head, sub = 'Everything is up to date', ''
+            head, sub = 'All apps up to date', ''
         else:
-            head, sub = 'Welcome aboard', 'Look for updates to see what is new. Nothing is installed until you say so.'
-        times = ' · '.join(([f'Looked {self.when(looked).lower()}'] if looked else []) +
-                           ([f'Next automatic update {self.when(coming)}'] if coming else ['Automatic updates are off']))
-        buttons = self.button(f'Update {len(ready)} app{"s" * (len(ready) != 1)}', 'update-all', 'main') if ready else ''
+            head, sub = 'Check for updates to get started', ''
+        times = ' · '.join(([f'Checked {self.when(looked, inside=True)}'] if looked else []) +
+                           ([f'Auto-update {self.when(coming, inside=True)}'] if coming else ['Auto-updates off']))
+        buttons = ''
+        if ready:
+            buttons = (self.button(f'Update all ({len(ready)})', 'update-all', 'main') if len(ready) > 1 else
+                       self.button(f'Update {ready[0]["title"]}', 'update', 'main', name=ready[0]['name']))
         cards = ''.join(
             f'<li><a class="card app" href="/app/{e(a["name"])}">{self.picture(a)}<div><strong>{e(a["title"])}</strong>'
             f'<span class="small soft">{e(a["version"])}</span></div><span class="pill {a["kind"]}">{a["word"]}</span></a></li>' for a in apps)
         recent = self.history_rows(self.cfg.history(limit=5))
+        sub = f'<p>{e(sub)}</p>' if sub else ''
         return 'Apps', (
-            f'{self.notices()}<section class="card hero"><div><h1>{e(head)}</h1><p>{e(sub)}</p><p class="small soft">{e(times)}</p>'
-            + (f'<details><summary class="small">{len(missed)} app{"s" * (len(missed) != 1)} could not be checked</summary><p class="small soft">'
-               f'{e(", ".join(missed))}. The registry did not answer or allows no more requests for now. Dockback looks again '
-               'within a day.</p></details>' if missed else '') + '</div>'
-            f'<div class="row">{buttons}{self.button("Look for updates", "look", "" if ready else "main") if apps else ""}</div></section>'
-            f'{self.majors()}<div class="bar"><h2>Your apps</h2><input id="find" type="search" placeholder="Find an app" aria-label="Find an app"></div>'
-            f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No app with that name.</p>'
-            '<h2>Recently</h2><div class="card">' + (f'<ul class="list">{recent}</ul>' if recent else
-                                                     '<p class="soft">Nothing yet. Updates and what came of them show up here.</p>') + '</div>')
+            f'{self.notices()}<section class="card hero"><div><h1>{e(head)}</h1>{sub}<p class="small soft">{e(times)}</p>'
+            + (f'<details><summary class="small">{len(missed)} app{"s" * (len(missed) != 1)} not checked</summary><p class="small soft">'
+               f'{e(", ".join(missed))}. The registry limit was reached or it did not answer. Retries every hour.</p></details>' if missed else '') + '</div>'
+            f'<div class="row">{buttons}{self.button("Check for updates", "look", "" if ready else "main") if apps else ""}</div></section>'
+            f'{self.majors()}<div class="bar"><h2>Apps</h2><input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
+            f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>'
+            '<h2>Recent activity</h2><div class="card">' + (f'<ul class="list">{recent}</ul>' if recent else '<p class="soft">No activity yet</p>') + '</div>')
 
     def app(self, name):
-        a = next((a for a in overview(self.cfg) if a['name'] == name), None)
+        a = next((a for a in self.apps() if a['name'] == name), None)
         if not a:
             return None
         st = self.cfg.stack(name)
-        failed = a['last'] and (a['last']['result'] in ('undone', 'went back') or 'already failed or was undone' in a['last']['text'])
         actions = ''
-        if a['on']:
-            actions = self.button('Update now', 'update', 'main' if a['news'] else '', name=name)
-            if failed:
-                actions += self.button('Try the failed version again', 'again', name=name)
+        if a['news']:
+            failed, back = a['word'] == 'Update failed', (a['last'] or {}).get('result') == 'went back'
+            actions = self.button('Retry update' if failed else 'Update', 'again' if failed or back else 'update', 'main', name=name)
+        elif a['on']:
+            actions = self.button('Check for updates', 'look', 'main', name=name)
         actions += self.button('Resume updates' if a['paused'] else 'Pause updates', 'resume' if a['paused'] else 'pause', name=name)
         parts = ''.join(f'<li><div><strong>{e(p["service"])}</strong><p class="small soft">{e(p["version"])}</p></div>'
                         f'<span class="pill {p["kind"]}">{p["word"]}</span></li>' for p in a['parts'])
         copies = ''
         for c in reversed(st.snapshots()):
-            what = ', '.join((f'{s} ' if len(a['parts']) > 1 else '') + core.version(st.tag(s, c)) for s in st.info(c)['images'])
-            copies += (f'<li><div><strong>{self.copy_time(c)}</strong><p class="small soft">{e(what)}</p></div>'
-                       f'<a class="button" href="/back/{e(name)}/{c}">Go back</a></li>')
+            copies += (f'<li><div><strong>{e(self.saved(st, c))}</strong><p class="small soft">{self.copy_time(c)}</p></div>'
+                       f'<a class="button" href="/back/{e(name)}/{c}" aria-label="Roll back to {self.copy_time(c)}">Roll back</a></li>')
         rows = self.history_rows(self.cfg.history(name, 10), titles=False)
-        site = f'<a href="{e(a["link"])}" rel="noopener" target="_blank">Open {e(a["title"])}</a>' if a['link'].startswith('http') else ''
-        pause = '<p class="small soft">Paused: the automatic updates leave this app alone.</p>' if a['paused'] else ''
+        site = f'<a href="{e(a["link"])}" rel="noopener" target="_blank">Open app ↗</a>' if a['link'].startswith('http') else ''
+        pause = '<p class="small soft">Auto-updates skip this app.</p>' if a['paused'] else ''
         return a['title'], (
-            f'{self.notices()}<a href="/" class="small">All apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1>{site}</div>'
+            f'{self.notices()}<a href="/" class="small">← Apps</a><div class="head">{self.picture(a)}<div><h1>{e(a["title"])}</h1>{site}</div>'
             f'<span class="pill {a["kind"]}">{a["word"]}</span></div><div class="row">{actions}</div>{pause}{self.majors(name)}'
-            f'<h2>Running now</h2><div class="card"><ul class="list">{parts or "<li>Nothing is running.</li>"}</ul></div>'
-            '<h2>Saved copies</h2><div class="card">' + (f'<ul class="list">{copies}</ul>' if copies else
-                '<p class="soft">None yet. Dockback saves the version and its data just before each update.</p>') + '</div>'
-            '<h2>History</h2><div class="card">' + (f'<ul class="list">{rows}</ul>' if rows else '<p class="soft">Nothing yet.</p>') + '</div>')
+            f'<h2>Services</h2><div class="card"><ul class="list">{parts or "<li>No containers</li>"}</ul></div>'
+            '<h2>Restore points</h2><div class="card">' + (f'<ul class="list">{copies}</ul>' if copies else
+                '<p class="soft">None yet. One is saved before every update.</p>') + '</div>'
+            '<h2>Activity</h2><div class="card">' + (f'<ul class="list">{rows}</ul>' if rows else '<p class="soft">No activity yet</p>') + '</div>')
+
+    @staticmethod
+    def saved(st, stamp):
+        """The versions in a restore point. Services are only named when there are several."""
+        services = st.info(stamp)['images']
+        return ', '.join((f'{s} ' if len(services) > 1 else '') + core.version(st.tag(s, stamp)) for s in services)
 
     def question(self, title, text, points, button, back):
         items = ''.join(f'<li>{p}</li>' for p in points)
@@ -499,29 +576,30 @@ class Page:
         st = self.cfg.stack(name)
         if stamp not in st.snapshots():
             return None
-        when = self.copy_time(stamp)
-        return self.question(f'Take {st.title} back?', f'It returns to how it was: <strong>{when}</strong>.', [
-            f'<strong>Anything {e(st.title)} saved after that is replaced</strong>, such as new settings and history.',
-            'The way it is now is saved first, so you can undo this.', 'It is offline while this runs.'],
-            self.button(f'Take {st.title} back', 'back', 'danger', name=name, copy=stamp), f'/app/{name}')
+        text = f'Restores <strong>{e(self.saved(st, stamp))}</strong> and its data from <strong>{self.copy_time(stamp)}</strong>.'
+        return self.question(f'Roll back {st.title}?', text, [
+            '<strong>Newer changes are replaced.</strong> The current state is saved first, so you can reverse this.',
+            f'{e(st.title)} is offline until it finishes.'],
+            self.button('Roll back', 'back', 'danger', name=name, copy=stamp), f'/app/{name}')
 
     def upgrade(self, name, service):
         st = self.cfg.stack(name)
         old, new = st.next_major(service)
-        return self.question(f'Update {st.title} to the next big version?', f'<code>{e(old)}</code> becomes <code>{e(new)}</code>.', [
-            'Big versions can drop features or add-ons you use. Reading its release notes first is a good idea.',
-            'Its data is saved first. If the new version does not become healthy, the old one comes back by itself.',
-            'It is offline while this runs, and this can take a while.'],
-            self.button(f'Update {st.title}', 'upgrade', 'main', name=name, service=service), f'/app/{name}')
+        number = re.search(r'\d+', new.rsplit(':', 1)[1])[0]
+        return self.question(f'Upgrade {st.title} to {number}?', f'<code>{e(old)}</code> → <code>{e(new)}</code>', [
+            '<strong>Major versions can remove features.</strong> Read the release notes first.',
+            'Data is saved first. A failed upgrade rolls back automatically.', f'{e(st.title)} is offline until it finishes.'],
+            self.button(f'Upgrade to {number}', 'upgrade', 'main', name=name, service=service), f'/app/{name}')
 
     def history(self):
         rows = self.history_rows(self.cfg.history(limit=200))
-        return 'History', f'{self.notices()}<h1>History</h1><br><div class="card">' + (
-            f'<ul class="list">{rows}</ul>' if rows else '<p class="soft">Nothing yet. Updates and what came of them show up here.</p>') + '</div>'
+        return 'Activity', f'{self.notices()}<h1>Activity</h1><br><div class="card">' + (
+            f'<ul class="list">{rows}</ul>' if rows else '<p class="soft">No activity yet</p>') + '</div>'
 
 
 def gate(title, text, form):
-    return title, f'<div class="gate"><div class="card">{ICON}<h1>{e(title)}</h1><p class="soft">{text}</p>{form}</div></div>'
+    text = f'<p class="soft">{text}</p>' if text else ''
+    return title, f'<div class="gate"><div class="card">{ICON}<h1>{e(title)}</h1>{text}{form}</div></div>'
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -553,7 +631,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if nav:
             here = lambda p: ' aria-current="page"' if self.path == p else ''  # noqa: E731
             links = (f'<header><div><a class="brand" href="/">{ICON}Dockback</a><nav><a href="/"{here("/")}>Apps</a>'
-                     f'<a href="/history"{here("/history")}>History</a><form method="post" action="/logout"><input type="hidden" name="csrf" '
+                     f'<a href="/activity"{here("/activity")}>Activity</a><form method="post" action="/logout"><input type="hidden" name="csrf" '
                      f'value="{self.session["csrf"]}"><button>Log out</button></form></nav></div></header>')
         self.answer('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
                     f'<title>{e(title)} · Dockback</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.json">'
@@ -561,7 +639,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     f'<body>{links}<main>{body}</main></body></html>', code)
 
     def message(self, title, text, code):
-        self.page(*gate(title, e(text), '<p><br><a class="button" href="/">Back to your apps</a></p>'), code=code, nav=False)
+        self.page(*gate(title, e(text), '<p><br><a class="button" href="/">Back to apps</a></p>'), code=code, nav=False)
 
     @property
     def cookie(self):
@@ -587,7 +665,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             Handler.cfg = core.Config(self.conf)
         except Exception as x:  # a mistake in the settings: go on with the last good ones to see who is asking
-            problem = f'The settings have a mistake: {x}'
+            problem = f'Mistake in the settings: {x}'
         if self.headers.get('Host', '').lower() != urllib.parse.urlsplit(self.cfg.web['url']).netloc.lower():
             self.answer('Wrong address. Open the url from the [web] settings.', 421, 'text/plain')
             return False
@@ -604,10 +682,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass
         except core.Problem as x:
             core.log(f'web page: {x}')
-            self.message('That did not work', str(x) if self.session else 'The details are in the log of dockback-web.', 400)
+            self.message('Action failed', str(x) if self.session else 'See the dockback-web log.', 400)
         except Exception as x:
             core.log(f'web page: {type(x).__name__}: {x}')
-            self.message('Something went wrong', 'The page could not be made. The details are in the log of dockback-web.', 500)
+            self.message('Something went wrong', 'See the dockback-web log.', 500)
 
     def do_GET(self):
         self.guard(self.get)
@@ -634,7 +712,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         found = None
         if url.path == '/':
             found = page.home()
-        elif url.path == '/history':
+        elif url.path == '/activity':
             found = page.history()
         elif len(path) > 1 and path[1] in known:
             if path[0] == 'app' and len(path) == 2:
@@ -646,47 +724,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if found:
             self.page(*found)
         else:
-            self.message('Nothing here', 'This page or app does not exist.', 404)
+            self.message('Not found', 'This page or app does not exist.', 404)
 
     def login_page(self, wrong='', code=200):
         discord = self.cfg.notify.get('alerts_file')
         send = '<form method="post" action="/send-link"><button>{}</button></form>'
         if not self.login.has_password():
-            text = ('First, choose a password. ' + ('Dockback can send you a private link on Discord for that.' if discord else
-                    'Run this on the server to get a private link for that:<br><code>sudo dockback-web setup-link</code>'))
-            return self.page(*gate('Welcome to Dockback', text, send.format('Send me the link') if discord else ''), code=code, nav=False)
+            text = 'Set a password using a one-time link.' + ('' if discord else ' Get it on the server:<br><code>sudo dockback-web setup-link</code>')
+            return self.page(*gate('Set up Dockback', text, send.format('Send link to Discord') if discord else ''), code=code, nav=False)
         form = (f'{f"""<p class="note bad small" role="alert">{e(wrong)}</p>""" if wrong else ""}<form method="post" action="/login">'
                 '<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus>'
                 '<button class="main">Log in</button></form>')
-        help_ = (send.format('Send me a new link') if discord else '<p class="small">Run <code>sudo dockback-web setup-link</code> on the server.</p>')
-        self.page(*gate('Dockback', 'Updates you can undo.', f'{form}<details><summary class="small">Forgot your password?</summary>{help_}</details>'),
+        help_ = (send.format('Send reset link to Discord') if discord else '<p class="small">Run <code>sudo dockback-web setup-link</code> on the server.</p>')
+        self.page(*gate('Log in to Dockback', '', f'{form}<details><summary class="small">Forgot password?</summary>{help_}</details>'),
                   code=code, nav=False)
 
     def setup_page(self, code, wrong=''):
         if not self.login.link_ok(code):
-            return self.message('This link no longer works', 'It works once, for an hour. Ask for a new one on the login page.', 403)
-        self.page(*gate('Choose a password', f'At least {MIN_PASSWORD} characters. Your password manager can make one.',
+            return self.message('Link expired', 'Links work once, for an hour. Request a new one.', 403)
+        self.page(*gate('Set a password', f'At least {MIN_PASSWORD} characters.',
                         f'{f"""<p class="note bad small" role="alert">{e(wrong)}</p>""" if wrong else ""}<form method="post" action="/setup">'
                         f'<input type="hidden" name="code" value="{e(code)}"><input type="hidden" name="username" value="dockback" autocomplete="username">'
                         f'<label for="p">New password</label><input id="p" name="password" type="password" minlength="{MIN_PASSWORD}" maxlength="200" '
-                        'autocomplete="new-password" required autofocus><button class="main">Save and log in</button></form>'),
+                        'autocomplete="new-password" required autofocus><button class="main">Save password</button></form>'),
                   code=400 if wrong else 200, nav=False)
 
     def post(self):
         if self.headers.get('Origin', '').lower() != '{0.scheme}://{0.netloc}'.format(urllib.parse.urlsplit(self.cfg.web['url'])).lower():
             self.close_connection = True
-            return self.message('Not allowed', 'This request came from another site.', 403)
+            return self.message('Request blocked', 'It came from another site.', 403)
         size = int(self.headers.get('Content-Length') or 0)
         if not 0 <= size <= 10_000:
             self.close_connection = True
-            return self.message('Not allowed', 'This request is too big.', 413)
+            return self.message('Request blocked', 'It is too large.', 413)
         form = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(size).decode('utf-8', 'replace'), keep_blank_values=True).items()}
         if self.path == '/login':
             token, blocked = self.login.log_in(form.get('password', '')[:200])
             if blocked:
-                return self.login_page('Too many wrong passwords. Wait five minutes.', 429)
+                return self.login_page('Too many attempts. Try again in 5 minutes.', 429)
             if not token:
-                return self.login_page('That password is not right.', 401)
+                return self.login_page('Wrong password.', 401)
             return self.go('/', Set_Cookie=self.set_cookie(token, SESSION_DAYS * 86400))
         if self.path == '/send-link':
             return self.send_link()
@@ -700,7 +777,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.session:
             return self.go('/')
         if not hmac.compare_digest(form.get('csrf', '').encode(), self.session['csrf'].encode()):
-            return self.message('Not allowed', 'This page was out of date. Go back and try again.', 403)
+            return self.message('Page expired', 'Go back, reload and try again.', 403)
         if self.path == '/logout':
             self.login.log_out(self.token())
             return self.go('/', Set_Cookie=self.set_cookie('', 0))
@@ -708,36 +785,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def send_link(self):
         if not self.cfg.notify.get('alerts_file'):
-            return self.message('Nothing here', 'Run "sudo dockback-web setup-link" on the server.', 404)
+            return self.message('Discord not set up', 'Run "sudo dockback-web setup-link" on the server.', 404)
         link = self.login.new_link(self.cfg, limit=True)  # anyone who reaches the page can ask, so only a few an hour
-        if link:
-            core.send(self.cfg, 'alerts', core.embed('🔑 Choose your Dockback password 🔑', core.ORANGE, [
-                core.field('Link', link), core.field('Good to know', 'It works once, for an hour. If you did not ask for this, do nothing.')]))
-        self.message('Check Discord', 'The link is in the channel for alerts. It works once, for an hour. After a few requests, no more are sent: '
-                     'use one that is already there.', 200)
+        if not link:
+            return self.message('Too many links', 'Use one already sent to Discord, or try again in an hour.', 429)
+        if not core.send(self.cfg, 'alerts', core.embed('🔑 Set your Dockback password 🔑', core.ORANGE, [
+                core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")])):
+            self.login.drop_link(link)  # nobody has it, so it must not count towards the limit
+            return self.message('Discord not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)
+        self.message('Link sent', 'Check your Discord alerts channel. The link works once, for an hour.', 200)
 
     def act(self, what, form):
         name = form.get('name', '')
         simple = {'look': ['look'], 'update-all': ['update'], 'recover': ['recover']}
-        if what in simple:
+        if what in simple and not (what == 'look' and name):
             args, back = simple[what], '/'
         elif name not in self.cfg.names():
-            return self.message('Nothing here', 'This app does not exist.', 404)
+            return self.message('Not found', 'This app does not exist.', 404)
         else:
             back = f'/app/{name}'
             if what in ('pause', 'resume'):
                 core.main(['--config', self.conf, what, name])
                 return self.go(back)
             if what == 'back' and form.get('copy') not in self.cfg.stack(name).snapshots():
-                return self.message('Nothing here', 'This copy does not exist any more.', 404)
+                return self.message('Not found', 'This restore point no longer exists.', 404)
             if what == 'upgrade':
                 self.cfg.stack(name).next_major(form.get('service', ''))  # refuses anything not in the settings
-            args = {'update': ['update', name], 'again': ['--again', 'update', name], 'back': ['undo', name, form.get('copy', '')],
+            args = {'look': ['look', name], 'update': ['update', name], 'again': ['--again', 'update', name], 'back': ['undo', name, form.get('copy', '')],
                     'upgrade': ['upgrade', name, form.get('service', '')]}.get(what)
             if not args:
-                return self.message('Nothing here', 'There is no such action.', 404)
+                return self.message('Not found', 'This action does not exist.', 404)
         if core.running_now(self.cfg) or not self.job.start(*args):
-            return self.message('One moment', 'Dockback is still busy with something else. Try again when it is done.', 409)
+            return self.message('Dockback is busy', 'Try again when the current action finishes.', 409)
         time.sleep(0.4)  # so that the next page already shows it
         self.go(back)
 

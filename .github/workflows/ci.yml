@@ -17,7 +17,7 @@ jobs:
       - run: pipx run ruff==0.17.8 check
       - run: systemd-analyze verify --man=no systemd/*.timer || true
       - run: sh -n .claude/git-hooks/*
-      - run: python3 -m unittest -v tests.test_messages tests.test_web
+      - run: python3 -m unittest -v tests.test_messages tests.test_web tests.test_retry
 
   test:
     name: Test (${{ matrix.case }})

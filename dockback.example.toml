@@ -1,7 +1,7 @@
 # Settings for Dockback. Copy to /etc/dockback.toml.
 
 stacks_dir = "/opt/stacks"            # one folder per app, each with its compose file
-copies_dir = "/var/lib/dockback"      # where copies go; must be outside stacks_dir
+copies_dir = "/var/lib/dockback"      # where restore points go; must be outside stacks_dir
 min_free_gb = 10                      # never fill the disk further than this
 
 # Files that each hold one Discord webhook address. Leave them out for no messages.
@@ -9,6 +9,8 @@ min_free_gb = 10                      # never fill the disk further than this
 [notify]
 updates_file = "/etc/dockback/updates-webhook"   # what was updated
 alerts_file = "/etc/dockback/alerts-webhook"     # what failed
+mention = ""                                     # your Discord user ID: pings you for major upgrades, and for apps
+                                                 # that could not be checked for a week, even in a muted channel
 avatar = ""                                      # address of a picture for the messages
 
 # The web page (dockback-web). It can change every app, so read "The web page" in the README first.
@@ -24,7 +26,7 @@ exclude = []          # folders inside those that can be left out, such as cache
 timeout = 300         # seconds an updated app gets to become healthy
 settle = 30           # seconds an app without a health check must stay up
 stop_timeout = 60     # seconds an app gets to shut down cleanly
-keep = 3              # copies to keep for each app
+keep = 3              # restore points to keep for each app
 enabled = true        # false: never touch it
 
 # Settings for one app go under its folder name.
@@ -39,7 +41,7 @@ busy = "pgrep -x restic"     # skip this time if the command succeeds
 
 [stacks.cloud]
 timeout = 1200
-# Tell me when a bigger version is out than the tag in the compose file follows.
+# Tell me about major upgrades, which the tag in the compose file doesn't follow.
 # "env" is the variable inside the image that holds its version.
 # With "upgrade", the web page gets a button that moves the tag in the compose file up by one, such as cloud:30 to
 # cloud:31. Leave it out for databases like Postgres, whose data must be converted by hand.

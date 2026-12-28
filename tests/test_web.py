@@ -60,9 +60,9 @@ class Web(unittest.TestCase):
         return code
 
     def test_nothing_is_shown_or_done_without_logging_in(self):
-        for path in ('/', '/history', '/app/cloud', '/back/home/x', '/upgrade/cloud/cloud'):
+        for path in ('/', '/activity', '/app/cloud', '/back/home/x', '/upgrade/cloud/cloud'):
             a = self.ask('GET', path)
-            self.assertIn('Welcome to Dockback', a.text)
+            self.assertIn('Set up Dockback', a.text)
             self.assertNotIn('Documents', a.text)
         self.assertEqual(self.ask('POST', '/do/update', {'name': 'cloud'}).status, 303)
         self.assertEqual(self.ran, [])
@@ -102,10 +102,13 @@ class Web(unittest.TestCase):
         sent = []
         original = web.core.send
         self.addCleanup(setattr, web.core, 'send', original)
-        web.core.send = lambda cfg, kind, *embeds: sent.append(embeds[0]['fields'][0]['value'])
+        web.core.send = lambda *_: False
         self.conf.write_text(self.conf.read_text().replace('[web]', '[notify]\nalerts_file = "/nonexistent"\n[web]'))
-        for _ in range(6):
-            self.assertEqual(self.ask('POST', '/send-link').status, 200)
+        for _ in range(web.MAX_LINKS + 1):
+            self.assertIn('Discord not reachable', self.ask('POST', '/send-link').text)
+        self.assertEqual(json.loads(self.login.file.read_text())['links'], [], 'links that never arrived do not count')
+        web.core.send = lambda cfg, kind, *embeds: sent.append(embeds[0]['fields'][0]['value']) or True
+        self.assertEqual([self.ask('POST', '/send-link').status for _ in range(6)], [200] * web.MAX_LINKS + [429] * (6 - web.MAX_LINKS))
         self.assertEqual(len(sent), web.MAX_LINKS)
         self.assertEqual(self.ask('POST', '/setup', {'code': 'junk', 'password': 'long enough now'}).status, 403)
         first, last = (x.split('code=')[1] for x in (sent[0], sent[-1]))
@@ -117,7 +120,7 @@ class Web(unittest.TestCase):
         (self.tmp / 'stacks' / 'cloud' / 'compose.yml').rename(self.tmp / 'stacks' / 'cloud' / 'old-compose.yml')
         self.cfg.record('cloud', 'updated', 'x')
         self.assertNotIn('cloud', self.cfg.names())
-        for path in ('/', '/history'):
+        for path in ('/', '/activity'):
             self.assertEqual(self.ask('GET', path).status, 200)
         self.assertEqual(self.ask('GET', '/app/cloud').status, 404)
         self.cfg.journal.write_text('{"stack": "cloud"}')
@@ -204,7 +207,7 @@ class Web(unittest.TestCase):
         for i in data['images']:
             i['Config']['Labels']['org.opencontainers.image.version'] = bad
         (self.tmp / 'data.json').write_text(json.dumps(data))
-        for path in ('/', '/history', '/app/home', '/upgrade/cloud/cloud', f'/back/home/{self.cfg.stack("home").snapshots()[0]}'):
+        for path in ('/', '/activity', '/app/home', '/upgrade/cloud/cloud', f'/back/home/{self.cfg.stack("home").snapshots()[0]}'):
             a = self.ask('GET', path)
             self.assertEqual(a.status, 200, path)
             self.assertNotIn(bad, a.text, path)
@@ -213,19 +216,67 @@ class Web(unittest.TestCase):
         self.set_up_and_log_in()
         self.cfg.journal.write_text('{"stack": "photos"}')
         a = self.ask('GET', '/')
-        self.assertIn('Photos needs you', a.text)
+        self.assertIn('Photos needs attention', a.text)
         self.assertIn('/do/recover', a.text)
 
     def test_busy(self):
         self.set_up_and_log_in()
         with web.core.lock(self.cfg, 'update photos'):
             self.assertIn('Updating Photos', self.ask('GET', '/').text)
+            self.cfg.journal.write_text('{"stack": "photos"}')
+            page = self.ask('GET', '/app/photos').text
+            self.assertIn('>Updating</span>', page)
+            self.assertNotIn('Healthy', page, 'its containers are being replaced')
+            self.cfg.journal.unlink()
             self.assertEqual(self.ask('POST', '/do/look', {'csrf': self.csrf}).status, 409)
+
+    def test_the_outcome_of_an_action_is_said_plainly(self):
+        self.set_up_and_log_in()
+        job = web.Handler.job
+        job.proc = type('Done', (), {'returncode': 0, 'poll': lambda self: self.returncode})()
+
+        def after(code, *args, **results):
+            job.proc.returncode, job.args, job.started, job.ended = code, list(args), int(time.time()), time.time()
+            self.cfg.copies.joinpath('history.jsonl').write_text('')
+            for name, (result, text) in results.items():
+                self.cfg.record(name, result, text)
+            return self.ask('GET', '/').text
+
+        self.assertIn('Home updated', after(0, 'update', 'home', home=('updated', 'home 1 → 2')))
+        text = after(1, 'update', 'home', home=('undone', 'home 1 → 2: home is unhealthy'))
+        self.assertIn('Home update failed and was rolled back', text)
+        self.assertIn('1 → 2. Rolled back: home is unhealthy', text)
+        self.assertIn('1 updated, 1 failed', after(1, 'update', home=('updated', 'x'), music=('undone', 'x: y')))
+        self.assertIn('Notes is up to date', after(0, 'look', 'notes'))
+        self.assertIn('Update available for Home', after(0, 'look', 'home'))
+        self.assertIn('No new updates', after(0, 'update'))
+        self.assertIn('Action failed', after(1, 'update'))
+        new = json.loads(self.cfg.new_file.read_text())
+        self.cfg.new_file.write_text(json.dumps(new | {'unknown': ['notes', 'feeds']}))
+        self.assertIn('2 apps not checked', after(0, 'update'))
+        self.assertIn('Notes not checked', after(0, 'look', 'notes'))
+        self.assertIn('>Not checked</span>', self.ask('GET', '/app/notes').text)
+
+    def test_times_in_the_log_are_the_owners(self):
+        page = web.Page(self.cfg, web.Handler.job, '')
+        page.zone = web.zoneinfo.ZoneInfo('Asia/Tokyo')
+        noon = web.datetime.datetime.combine(web.datetime.date.today(), web.datetime.time(12)).astimezone(page.zone)
+        self.assertEqual(page.local('12:00:00 home: x 12:00:00\nplain'), f'{noon:%H:%M:%S} home: x 12:00:00\nplain')
+
+    def test_the_main_button_fits_the_app(self):
+        self.set_up_and_log_in()
+        for name, text, action in (('home', 'Update', 'update'), ('music', 'Retry update', 'again'), ('notes', 'Check for updates', 'look')):
+            page = self.ask('GET', f'/app/{name}').text
+            self.assertRegex(page, f'/do/{action}"[^§]*?class="main" >{text}</button>')
+        self.cfg.record('home', 'went back', 'to the copy 2030-01-01_000000')
+        self.assertRegex(self.ask('GET', '/app/home').text, '/do/again"[^§]*?class="main" >Update</button>')
+        self.assertEqual(self.ask('POST', '/do/look', {'name': 'notes', 'csrf': self.csrf}).status, 303)
+        self.assertEqual(self.ran, [('look', 'notes')])
 
     def test_logging_out(self):
         self.set_up_and_log_in()
         self.ask('POST', '/logout', {'csrf': self.csrf})
-        self.assertIn('Forgot your password', self.ask('GET', '/').text)
+        self.assertIn('Forgot password', self.ask('GET', '/').text)
 
     def test_secrets_are_stored_as_hashes_only_root_can_read(self):
         self.set_up_and_log_in()

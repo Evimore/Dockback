@@ -192,7 +192,7 @@ class Good(Case):
         self.assertEqual((self.data / 'precious').stat().st_uid, 1234)
         self.assertFalse((self.data / 'later').exists())
 
-        self.assertIn('already failed or was undone', self.tool('update'))
+        self.assertIn('failed before', self.tool('update'))
         self.assertVersion(1)
 
         safety = next(c for c in self.copies() if c != first)
@@ -221,10 +221,10 @@ class Broken(Case):
         self.assertEqual((self.data / 'cache' / 'big').read_text(), 'not copied')
         self.assertEqual(self.messages[0][0], '/alerts')
         self.assertEqual(len(self.messages), 1, 'a failed run must not also say that all is well')
-        self.assertIn('could not be updated', self.messages[0][1])
+        self.assertIn('update failed', self.messages[0][1])
         self.assertIn('app is unhealthy', self.messages[0][1])
         started = self.state()['State']['StartedAt']
-        self.assertIn('already failed', self.tool('update'))
+        self.assertIn('failed before', self.tool('update'))
         self.assertEqual(self.state()['State']['StartedAt'], started, 'a known bad version must not stop the app')
         self.publish(2)
         self.assertIn('updated', self.tool('update'))
@@ -284,7 +284,7 @@ class LookAndPause(Case):
 
         self.publish(9, breaks='sleep 1000')
         self.tool('update', code=1)
-        self.assertIn('already failed', self.tool('update'))
+        self.assertIn('failed before', self.tool('update'))
         self.assertIn('undone', self.tool('--again', 'update', self.id, code=1), '--again tries it once more')
         self.assertVersion(2)
 
@@ -314,7 +314,7 @@ class CrashLoop(Case):
         self.publish(1)
         self.start(self.simple(), 'busy = "true"')
         self.publish(2)
-        self.assertIn('it was busy', self.tool('update'))
+        self.assertIn('App is busy', self.tool('update'))
         self.assertVersion(1)
 
 
@@ -330,7 +330,7 @@ class PowerCut(Case):
         self.assertVersion(1)
         self.assertEqual(self.schema(), '1')
         self.assertEqual((self.data / 'precious').read_text(), 'keep me')
-        self.assertIn('was cut off', self.messages[-1][1])
+        self.assertIn('update interrupted', self.messages[-1][1])
         self.assertIn('updated', self.tool('update'), 'a power cut must not count against the new version')
         self.assertVersion(2)
 

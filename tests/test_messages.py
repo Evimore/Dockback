@@ -56,17 +56,20 @@ copies_dir = "{tmp}/copies"
 updates_file = "{tmp}/updates"
 alerts_file = "{tmp}/alerts"
 avatar = "https://example.com/icon.png"
+mention = "123456789012345678"
 [stacks.some-app]
 title = "Some App"
 link = "https://some-app.example.com"
 ''')
             self.assertEqual(dockback.main(['--config', str(tmp / 'settings.toml'), 'test-message']), 0)
-        self.assertEqual([p for p, _ in got], ['/updates'] * 3 + ['/alerts'])
+        self.assertEqual([p for p, _ in got], ['/updates'] * 4 + ['/alerts'])
         for _, body in got:
             self.assertEqual(body['avatar_url'], 'https://example.com/icon.png')
             self.assertIn('TEST', body['embeds'][0]['title'])
+        self.assertEqual([b.get('content') for _, b in got], [None] * 3 + ['<@123456789012345678>', None], 'only what needs the owner')
+        self.assertEqual([b['allowed_mentions'] for _, b in got[2:4]], [{'parse': []}, {'users': ['123456789012345678']}])
         self.assertIn('https://some-app.example.com', got[0][1]['embeds'][0]['fields'][0]['value'])
-        self.assertEqual(got[3][1]['embeds'][0]['color'], dockback.RED)
+        self.assertEqual(got[4][1]['embeds'][0]['color'], dockback.RED)
 
 
 if __name__ == '__main__':

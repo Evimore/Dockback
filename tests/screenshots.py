@@ -18,7 +18,7 @@ URL = 'http://127.0.0.1:8098'
 SETS = {
     'desktop-light': ['/', '/app/home'],
     'desktop-dark': ['/', '/app/media'],
-    'phone-light': ['/', '/app/documents', '/upgrade/cloud/cloud', '/history'],
+    'phone-light': ['/', '/app/documents', '/upgrade/cloud/cloud', '/activity'],
     'phone-dark': ['/', '/app/media'],
 }
 
