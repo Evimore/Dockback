@@ -263,6 +263,33 @@ class Web(unittest.TestCase):
         noon = web.datetime.datetime.combine(web.datetime.date.today(), web.datetime.time(12)).astimezone(page.zone)
         self.assertEqual(page.local('12:00:00 home: x 12:00:00\nplain'), f'{noon:%H:%M:%S} home: x 12:00:00\nplain')
 
+    def test_status_file_holds_counts_and_nothing_else(self):
+        folder = self.tmp / 'public'
+        folder.mkdir()
+        self.conf.write_text(f'status_file = "{folder}/status.json"\n' + self.conf.read_text())
+        cfg = web.core.Config(self.conf)
+
+        def status():
+            with web.core.lock(cfg, 'look'):
+                pass
+            return json.loads((folder / 'status.json').read_text())
+
+        # home, documents and the major upgrade of cloud wait; music failed
+        self.assertEqual(status(), {'waiting': 3, 'failed': 1, 'last_run': None})
+        web.core.main(['--config', str(self.conf), 'pause', 'home'])
+        web.core.write_json(cfg.state_file, {'last_run': 1893456000})
+        got = status()
+        self.assertEqual((got['waiting'], web.datetime.datetime.fromisoformat(got['last_run']).timestamp()), (2, 1893456000))
+        self.assertRegex(got['last_run'], r'[+-]\d\d:\d\d$')
+        cfg.journal.write_text('{"stack": "photos"}')
+        self.assertEqual(status()['failed'], 2)
+        self.assertEqual((folder / 'status.json').stat().st_mode & 0o777, 0o644)
+        self.assertEqual([p.name for p in folder.iterdir()], ['status.json'])
+        (folder / 'status.json').unlink()
+        folder.rmdir()
+        with web.core.lock(cfg, 'look'):
+            pass  # a missing folder must not stop anything
+
     def test_the_main_button_fits_the_app(self):
         self.set_up_and_log_in()
         for name, text, action in (('home', 'Update', 'update'), ('music', 'Retry update', 'again'), ('notes', 'Check for updates', 'look')):

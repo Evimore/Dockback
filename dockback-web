@@ -268,10 +268,7 @@ def overview(cfg):
     ids = core.run('docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project').split()
     containers = docker_json('inspect', *ids) if ids else []
     images = {i['Id']: i for i in docker_json('image', 'inspect', *{c['Image'] for c in containers})} if containers else {}
-    new, paused, last = core.read_json(cfg.new_file, {}), cfg.paused(), {}
-    for h in cfg.history(limit=1000):
-        if h['result'] not in ('paused', 'resumed'):
-            last.setdefault(h['stack'], h)
+    new, paused, last = core.read_json(cfg.new_file, {}), cfg.paused(), core.last_results(cfg)
     out = []
     for name in cfg.names():
         st = cfg.stack(name)
@@ -298,7 +295,7 @@ def overview(cfg):
             word, kind = sick['word'], 'bad'
         elif not on:
             word, kind = 'Stopped', ''
-        elif news and (result == 'undone' or result == 'skipped' and 'failed' in last[name]['text']):
+        elif news and core.has_failed(last.get(name)):
             word, kind = 'Update failed', 'bad'
         elif name in paused:
             word, kind = 'Paused', ''
@@ -789,7 +786,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         link = self.login.new_link(self.cfg, limit=True)  # anyone who reaches the page can ask, so only a few an hour
         if not link:
             return self.message('Too many links', 'Use one already sent to Discord, or try again in an hour.', 429)
-        if not core.send(self.cfg, 'alerts', core.embed('🔑 Set your Dockback password 🔑', core.ORANGE, [
+        if not core.send(self.cfg, 'alerts', core.embed('', core.ORANGE, say='🔑 Set your Dockback password.', fields=[
                 core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")])):
             self.login.drop_link(link)  # nobody has it, so it must not count towards the limit
             return self.message('Discord not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)

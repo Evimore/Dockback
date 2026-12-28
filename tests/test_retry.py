@@ -32,7 +32,7 @@ class Retry(unittest.TestCase):
             return 'same', ''
 
         for where, what, new in ((dockback.Stack, 'update', update), (dockback.time, 'sleep', self.waits.append),
-                                 (dockback, 'send', lambda cfg, kind, *e, mention=False: self.sent.extend('@' * mention + x['title'] for x in e))):
+                                 (dockback, 'send', lambda cfg, kind, *e, mention=False: self.sent.extend('@' * mention + (x['say'] or x['title']) for x in e))):
             self.addCleanup(setattr, where, what, getattr(where, what))
             setattr(where, what, new)
 
@@ -75,7 +75,7 @@ class Retry(unittest.TestCase):
             clock[0], self.sent[:] = now + day * 86400, []
             self.run_it('update')
             said.append(list(self.sent))
-        quiet, ping = ['⚠️ Apps not checked ⚠️'], ['@⚠️ Not checked for a week ⚠️']
+        quiet, ping = ['⚠️ Apps not checked ⚠️'], ['@⚠️ Not checked for a week: two.']
         self.assertEqual(said, [quiet, quiet, ping, [], ping])
         self.refusals = {}
         clock[0] += 60

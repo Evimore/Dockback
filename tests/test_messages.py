@@ -65,9 +65,14 @@ link = "https://some-app.example.com"
         self.assertEqual([p for p, _ in got], ['/updates'] * 4 + ['/alerts'])
         for _, body in got:
             self.assertEqual(body['avatar_url'], 'https://example.com/icon.png')
-            self.assertIn('TEST', body['embeds'][0]['title'])
-        self.assertEqual([b.get('content') for _, b in got], [None] * 3 + ['<@123456789012345678>', None], 'only what needs the owner')
+            self.assertIn('TEST', body['content'] or body['embeds'][0]['title'])
+            self.assertNotIn('say', body['embeds'][0])
+        self.assertEqual([b['content'] for _, b in got], [
+            '', '', '🧪 TEST: ⚠️ Not checked for a week: Some App.',
+            '<@123456789012345678> 🧪 TEST: ⏳ Some App 2 is ready for your approval.',
+            '🧪 TEST: ❌ Some App update failed. Rolled back and running.'], 'phones only show this in a notification')
         self.assertEqual([b['allowed_mentions'] for _, b in got[2:4]], [{'parse': []}, {'users': ['123456789012345678']}])
+        self.assertEqual(got[4][1]['embeds'][0]['url'], 'https://some-app.example.com')
         self.assertIn('https://some-app.example.com', got[0][1]['embeds'][0]['fields'][0]['value'])
         self.assertEqual(got[4][1]['embeds'][0]['color'], dockback.RED)
 

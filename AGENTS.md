@@ -39,6 +39,7 @@ works. Say what went wrong and what to do.
 On the page and in Discord: headings name the thing, buttons name the action, statuses are one to three words. No
 reassurance and no explanation of what is already visible. Always the same words: update, major upgrade, roll back,
 restore point, activity.
+A message that should notify someone starts with a sentence above the box: phones show nothing else.
 
 ## Commits and pull requests
 
