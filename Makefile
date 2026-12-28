@@ -6,6 +6,7 @@ DIST = build/dockback-$(VERSION)
 
 check:
 	ruff check
+	python3 -B -m unittest tests.test_messages
 
 # Needs Docker and root; runs the independent tests side by side.
 test:

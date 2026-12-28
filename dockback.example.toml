@@ -9,6 +9,7 @@ min_free_gb = 10                      # never fill the disk further than this
 [notify]
 updates_file = "/etc/dockback/updates-webhook"   # what was updated
 alerts_file = "/etc/dockback/alerts-webhook"     # what failed
+avatar = ""                                      # address of a picture for the messages
 
 # These apply to every app. The values shown are the ones used when you leave them out.
 [defaults]
@@ -22,6 +23,8 @@ enabled = true        # false: never touch it
 
 # Settings for one app go under its folder name.
 [stacks.media-server]
+title = "Media Server"                    # its name and address in messages
+link = "https://media.example.com"
 exclude = ["config/cache", "config/transcodes"]
 
 [stacks.backup-tool]

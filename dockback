@@ -6,7 +6,7 @@
   dockback list   [STACK...]        show the saved copies
   dockback undo   STACK [COPY]      go back to a saved copy (default: the newest)
   dockback recover                  finish or undo an update that was cut off (runs at boot)
-  dockback test-message             send a test message to both notification addresses
+  dockback test-message             send an example of each message, marked as a test
 
 Options: --config FILE (default /etc/dockback.toml), --yes (undo without asking), --version
 """
@@ -28,7 +28,8 @@ VERSION = 'dev'  # the release workflow fills this in
 
 TAG = 'localhost/dockback/'
 DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 3, 'enabled': True,
-            'busy': '', 'watch': [], 'stop_timeout': 60}
+            'busy': '', 'watch': [], 'stop_timeout': 60, 'title': '', 'link': ''}
+GREEN, ORANGE, GRAY, RED = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000
 
 
 class Problem(Exception):
@@ -120,6 +121,11 @@ class Stack:
         self.cfg, self.name, self.file, self.opts = cfg, name, file, opts
         self.dir = file.parent
         self.copies = cfg.copies / name
+        self.changes = []  # (service, old version, new version) of the last update tried
+
+    @property
+    def title(self):
+        return self.opts['title'] or self.name
 
     def compose(self, *args, **kw):
         return run('docker', 'compose', '-p', self.name, '-f', self.file, *args, **kw)
@@ -225,6 +231,12 @@ class Stack:
             self.sync(self.copies / stamp / key, src)
 
     def prune(self):
+        try:
+            self.remove_old_copies()
+        except (OSError, Problem) as e:
+            log(f'{self.name}: could not remove an old copy: {e}')
+
+    def remove_old_copies(self):
         for old in self.snapshots()[:-self.opts['keep']]:
             for svc in self.info(old)['images']:
                 run('docker', 'rmi', self.tag(svc, old), check=False)
@@ -280,7 +292,8 @@ class Stack:
             if shutil.disk_usage(self.cfg.copies).free < size + self.cfg.min_free:
                 self.point_back(images)
                 return 'skipped', 'there is not enough free space for a copy of its data'
-            text = ', '.join(f"{s} {version(images[s]['id'])} → {version(new[s])}" for s in changed)
+            self.changes = [(s, version(images[s]['id']), version(new[s])) for s in changed]
+            text = ', '.join(f'{s} {a} → {b}' for s, a, b in self.changes)
             keep_tags = True
             self.swap(stamp, images, new, sorted(before))
             self.prune()
@@ -401,29 +414,102 @@ def newer_majors(cfg, stacks):
                 a, b = (int(re.match(r'\d+', x[w['env']])[0]) for x in (have, new))
                 key = f"{st.name}/{w['service']}"
                 if b > a and told.get(key) != b:
-                    out.append(f"{key}: version {b} is out, you have {a}")
+                    out.append(field(f"{st.title}: {w['service']}", f'Version **{b}** is out, you have **{a}**'))
                     told[key] = b
             except Exception as e:
-                out.append(f"{st.name}/{w.get('service')}: could not check for a bigger version ({type(e).__name__})")
+                out.append(field(f"{st.title}: {w.get('service')}", f'Could not check for a bigger version ({type(e).__name__})'))
     write_json(cfg.state_file, state)
     return out
 
 
-def send(cfg, kind, text):
-    """Post to a Discord-style webhook. The address is read from a file, so it is not in the settings."""
+# --- messages
+
+def field(name, value, inline=False):
+    return {'name': name[:256], 'value': value[:1024] or '-', 'inline': inline}
+
+
+def embed(title, color, fields=(), text=''):
+    return {'title': title[:256], 'color': color, 'description': text[:2000], 'fields': list(fields)}
+
+
+def versions(st):
+    """What changed, as one line for each service. The service is only named when there are several."""
+    return '\n'.join((f'{s}: ' if len(st.changes) > 1 else '') + f'`{a}` → `{b}`' for s, a, b in st.changes)
+
+
+def app_field(st, text):
+    return field(st.title, text + (f'\n{st.opts["link"]}' if st.opts['link'] else ''))
+
+
+def app_embed(st, title, color, *fields):
+    """A message about one app."""
+    link = [field('App URL', st.opts['link'])] if st.opts['link'] else []
+    return embed(title, color, [field('App', st.title), *link, *fields])
+
+
+def undone_embed(st, reason):
+    return app_embed(st, f'❌ {st.title} could not be updated ❌', RED, field('Tried', versions(st)),
+                     field('Now', 'The old version and its data are back, and it is running.'), field('Reason', reason))
+
+
+def updated_embed(fields):
+    n = len(fields)
+    return embed(f'✅ {n} app{"s" * (n != 1)} updated ✅', GREEN, fields)
+
+
+def waiting_embed(fields):
+    return embed('⏳ Bigger versions are waiting for you ⏳', ORANGE, fields, 'These are never installed by themselves.')
+
+
+def split(e):
+    """Discord takes at most 25 fields and 6000 characters in one message."""
+    parts, size = [e | {'fields': []}], len(e['title'] + e['description'])
+    for f in e['fields']:
+        n = len(f['name'] + f['value'])
+        if len(parts[-1]['fields']) == 25 or size + n > 5500:
+            parts.append({'title': e['title'], 'color': e['color'], 'description': '', 'fields': []})
+            size = len(e['title'])
+        parts[-1]['fields'].append(f)
+        size += n
+    return parts
+
+
+def send(cfg, kind, *embeds):
+    """Post to a Discord webhook. The address is read from a file, so it is not in the settings."""
     f = cfg.notify.get(kind + '_file')
     if not f:
         return
     try:
         url = pathlib.Path(f).read_text().strip()
-        while text:
-            cut = len(text) if len(text) <= 1900 else max(text.rfind('\n', 0, 1900), 0) or 1900
-            part, text = text[:cut], text[cut:].lstrip('\n')
-            req = urllib.request.Request(url, json.dumps({'content': part}).encode(),
+        now = datetime.datetime.now(datetime.UTC).isoformat()
+        for part in [p for e in embeds for p in split(e)]:
+            body = {'username': 'Dockback', 'embeds': [part | {'timestamp': now}]}
+            if cfg.notify.get('avatar'):
+                body['avatar_url'] = cfg.notify['avatar']
+            req = urllib.request.Request(url, json.dumps(body).encode(),
                                          {'Content-Type': 'application/json', 'User-Agent': 'dockback'})
             urllib.request.urlopen(req, timeout=20).read()
     except Exception as e:
         log(f'could not send the {kind} message: {type(e).__name__}')
+
+
+def send_examples(cfg):
+    """One example of each message, about apps from the settings, with made-up versions."""
+    def example(e):
+        return e | {'title': '🧪 TEST: ' + e['title'], 'description': '**Only an example. Nothing happened to this app.**'}
+
+    apps = []
+    for name in cfg.names():
+        st = cfg.stack(name)
+        if st.opts['enabled'] and (st.opts['link'] or not cfg.raw):
+            st.changes = [('app', '1.2.3', '1.3.0')]
+            apps.append(st)
+    if not apps:
+        raise Problem('the examples need at least one app with a "link" in the settings')
+    send(cfg, 'updates', example(updated_embed([app_field(st, versions(st)) for st in apps[:3]])),
+         example(embed('✅ All apps are up to date ✅', GREEN)),
+         example(waiting_embed([field(apps[0].title, 'Version **2** is out, you have **1**')])))
+    send(cfg, 'alerts', example(undone_embed(apps[0], 'app is unhealthy')))
 
 
 @contextlib.contextmanager
@@ -443,13 +529,15 @@ def recover(cfg):
     st = cfg.stack(job['stack'])
     log(f"{st.name}: an update was cut off, putting the old version back")
     st.roll_back(job)
-    send(cfg, 'alerts', f'**{st.name}**: an update was cut off, so I put the old version and data back. It is running.')
+    send(cfg, 'alerts', app_embed(st, f'⚡ An update of {st.title} was cut off ⚡', ORANGE,
+                                  field('Now', 'The old version and its data are back, and it is running.')))
 
 
 def cmd_update(cfg, names):
     recover(cfg)
-    done, alerts, stacks = [], [], []
+    done, skipped, waiting, alerts, stacks = [], [], [], [], []
     for name in names or cfg.names():
+        st = None
         try:
             st = cfg.stack(name)
             if not st.opts['enabled']:
@@ -461,25 +549,33 @@ def cmd_update(cfg, names):
         except Exception as e:
             result, text = 'error', str(e)
         log(f'{name}: {result} {text}')
+        stuck = cfg.journal.exists()
         if result == 'updated':
-            done.append(f'- {name}: {text}')
+            done.append(app_field(st, versions(st)))
         elif result == 'undone':
-            alerts.append(f'- **{name}** failed to update, so I put the old version and data back. It is running.\n  {text}')
+            alerts.append(undone_embed(st, text.split(': ', 1)[-1]))
         elif result == 'error':
-            alerts.append(f'- **{name}**: {text}')
+            title = st.title if st else name
+            now = ('**It may be down and needs a person.** I stopped here, so the apps after it were not updated.'
+                   if stuck else 'Nothing was changed.')
+            head = f'🚨 {title} needs you 🚨' if stuck else f'❌ {title} could not be checked for updates ❌'
+            fields = field('Now', now), field('Reason', text)
+            alerts.append(app_embed(st, head, RED, *fields) if st else embed(head, RED, fields))
         elif result == 'skipped' and text != 'it is not running':
-            done.append(f'- {name}: not updated, because {text}')
-        if cfg.journal.exists():
-            alerts.append('I stopped here, because that app needs a person. The other apps were not touched.')
+            skipped.append(app_field(st, f'Not updated, because {text}.'))
+        if stuck:
             break
     else:
         waiting = newer_majors(cfg, stacks)
-        if waiting:
-            done += ['', 'Bigger versions that wait for you:'] + ['- ' + w for w in waiting]
-    if alerts:
-        send(cfg, 'alerts', '**App updates need a look**\n' + '\n'.join(alerts))
-    if done or not names:
-        send(cfg, 'updates', '**App updates**\n' + ('\n'.join(done).strip() or 'Everything was already up to date.'))
+    if done:
+        send(cfg, 'updates', updated_embed(done))
+    elif not names and not alerts:
+        send(cfg, 'updates', embed('✅ All apps are up to date ✅', GREEN))
+    if skipped:
+        send(cfg, 'updates', embed('⏭️ Skipped this time ⏭️', GRAY, skipped))
+    if waiting:
+        send(cfg, 'updates', waiting_embed(waiting))
+    send(cfg, 'alerts', *alerts)
     return 1 if alerts else 0
 
 
@@ -538,8 +634,7 @@ def main(argv):
     elif cmd == 'list':
         cmd_list(cfg, names)
     elif cmd == 'test-message':
-        for kind in ('updates', 'alerts'):
-            send(cfg, kind, f'dockback test message ({kind}). Nothing is wrong.')
+        send_examples(cfg)
     elif cmd in ('update', 'undo', 'recover'):
         with lock(cfg):
             if cmd == 'update':
@@ -548,7 +643,9 @@ def main(argv):
                 try:
                     recover(cfg)
                 except Exception as e:
-                    send(cfg, 'alerts', f'**App updates need a look**\nAn update was cut off and could not be undone: {e}')
+                    send(cfg, 'alerts', embed('🚨 An app needs you 🚨', RED, [
+                        field('What happened', 'An update was cut off, and the old version could not be put back.'),
+                        field('Reason', str(e))]))
                     raise
                 return 0
             if not names:

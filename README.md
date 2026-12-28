@@ -35,7 +35,8 @@ sudo systemctl enable dockback-recover.service
 sudo systemctl enable --now dockback.timer
 ```
 
-It runs on Sundays at 05:00. Change that with `sudo systemctl edit dockback.timer`. Turn off any other
+It runs on Sundays at 05:00. Change that with `sudo systemctl edit dockback.timer`.
+For messages on Discord, fill in `[notify]` and see how they look with `sudo dockback test-message`. Turn off any other
 automatic updater first, so that they don't work against each other.
 
 ## Use

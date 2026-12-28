@@ -62,7 +62,7 @@ class Case(unittest.TestCase):
         class Hook(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                test.messages.append((self.path, body['content']))
+                test.messages.append((self.path, json.dumps(body, ensure_ascii=False)))
                 self.send_response(204)
                 self.end_headers()
 
@@ -178,7 +178,8 @@ class Good(Case):
         self.assertIn('app 1.0 → 2.0', self.tool('update'))
         self.assertVersion(2)
         self.assertEqual(self.schema(), '2')
-        self.assertIn('app 1.0 → 2.0', self.messages[-1][1])
+        self.assertIn('✅ 1 app updated ✅', self.messages[-1][1])
+        self.assertIn('`1.0` → `2.0`', self.messages[-1][1])
         self.assertEqual(self.messages[-1][0], '/updates')
         first, = self.copies()
 
@@ -219,7 +220,9 @@ class Broken(Case):
         self.assertEqual((self.data / 'precious').read_text(), 'keep me')
         self.assertEqual((self.data / 'cache' / 'big').read_text(), 'not copied')
         self.assertEqual(self.messages[0][0], '/alerts')
-        self.assertIn('put the old version and data back', self.messages[0][1])
+        self.assertEqual(len(self.messages), 1, 'a failed run must not also say that all is well')
+        self.assertIn('could not be updated', self.messages[0][1])
+        self.assertIn('app is unhealthy', self.messages[0][1])
         started = self.state()['State']['StartedAt']
         self.assertIn('already failed', self.tool('update'))
         self.assertEqual(self.state()['State']['StartedAt'], started, 'a known bad version must not stop the app')
@@ -269,7 +272,7 @@ class PowerCut(Case):
         self.assertVersion(1)
         self.assertEqual(self.schema(), '1')
         self.assertEqual((self.data / 'precious').read_text(), 'keep me')
-        self.assertIn('cut off', self.messages[-1][1])
+        self.assertIn('was cut off', self.messages[-1][1])
         self.assertIn('updated', self.tool('update'), 'a power cut must not count against the new version')
         self.assertVersion(2)
 
