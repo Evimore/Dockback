@@ -1176,8 +1176,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if any(v and not re.fullmatch(r'https?://[^\s"<>]{1,300}', v) for v in (link, icon)):
             raise core.Problem('Addresses must start with https:// or http://.')
         folders = [f.strip().strip('/') for f in form.get('exclude', '').splitlines() if f.strip().strip('/')]
-        if any('..' in f.split('/') or f == '.' for f in folders):
-            raise core.Problem('Folders left out must be inside the app\'s folder.')
+        try:
+            core.check_folders(name, folders)
+        except core.Problem:
+            raise core.Problem('Folders left out must be inside the app\'s folder, without * ? or [.') from None
         picture, before = form.get('picture', ''), self.cfg.stack(name).opts['icon']
         if form.get('no-icon') == '1':
             icon = ''

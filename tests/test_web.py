@@ -1,5 +1,6 @@
 """The web page: who gets in, and what a request may do. No Docker needed: python3 -m unittest tests.test_web"""
 import concurrent.futures
+import contextlib
 import http.client
 import json
 import os
@@ -372,11 +373,35 @@ class Web(unittest.TestCase):
         self.assertIn('My &lt;b&gt;Home', page)
         for wrong in ({'link': 'javascript:alert(1)'}, {'icon': 'data:x'}, {'exclude': '../x'}, {'picture': 'eHg='}, {'name': 'nope'}):
             self.assertIn(self.save('save-app', **good | wrong).status, (400, 404), wrong)
+        for wrong in '*', 'config/*', 'conf?g', 'c[o]nfig', '.', './config', 'config/../..':
+            self.assertEqual(self.save('save-app', **good | {'exclude': wrong}).status, 400, wrong)
+        self.assertEqual(web.core.Config(self.conf).stack('home').opts['exclude'], ['config/cache', 'logs'], 'nothing refused is kept')
         self.assertEqual(self.save('unmanage', name='home').status, 303)
         self.assertEqual(self.ask('GET', '/app/home').status, 404)
         self.assertIn('/do/manage', self.ask('GET', '/settings').text)
         self.assertEqual(self.save('manage', name='home').status, 303)
         self.assertEqual(self.ask('GET', '/app/home').status, 200)
+
+    def test_patterns_cannot_empty_a_copy(self):
+        for text in '[defaults]\nexclude = ["*"]\n', '[stacks.x]\nexclude = ["config/*"]\n':
+            other = self.tmp / 'other.toml'
+            other.write_text(f'stacks_dir = "{self.tmp}/stacks"\ncopies_dir = "{self.tmp}/copies"\n{text}')
+            with self.assertRaises(web.core.Problem):
+                web.core.Config(other)
+        st = self.cfg.stack('home')
+        source, target = self.tmp / 'source', self.tmp / 'target'
+        for folder in source, target:
+            (folder / 'cache').mkdir(parents=True)
+            (folder / 'data').write_text(folder.name)
+        st.opts['exclude'] = ['*']  # as an old copy could say
+        with self.assertRaises(web.core.Problem):
+            st.sync(source, target)
+        self.assertEqual((target / 'data').read_text(), 'target', 'refused before anything is written')
+        st.opts['exclude'] = ['cache']
+        (source / 'cache' / 'x').touch()
+        with contextlib.suppress(FileNotFoundError):  # rsync is not needed for the other tests
+            st.sync(source, target)
+            self.assertEqual(((target / 'data').read_text(), (target / 'cache' / 'x').exists()), ('source', False))
 
     def test_custom_icons(self):
         self.set_up_and_log_in()

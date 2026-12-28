@@ -23,7 +23,7 @@ timezone = "Europe/London"               # leave out to use the server's
 # These apply to every app. The values shown are the ones used when you leave them out.
 [defaults]
 data = ["."]          # folders to copy, relative to the app's folder; its Docker volumes are always copied
-exclude = []          # folders inside those that can be left out, such as caches
+exclude = []          # folders inside those that can be left out, such as caches; no patterns like *
 timeout = 300         # seconds an updated app gets to become healthy
 settle = 30           # seconds an app without a health check must stay up
 stop_timeout = 60     # seconds an app gets to shut down cleanly

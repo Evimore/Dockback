@@ -104,6 +104,13 @@ def with_page_settings(raw, page):
     return out
 
 
+def check_folders(name, folders):
+    """rsync reads * ? [ as patterns, and "*" would leave everything out of a copy that then looks complete."""
+    for f in folders:
+        if set(f) & set('*?[') or not f.strip('/') or {'.', '..'} & set(f.split('/')):
+            raise Problem(f'exclude for {name} must name folders, without patterns: {f!r}')
+
+
 class Config:
     def __init__(self, path):
         with open(path, 'rb') as f:
@@ -127,6 +134,7 @@ class Config:
             bad = set(s) - set(DEFAULTS)
             if bad:
                 raise Problem(f'unknown settings for {name}: {", ".join(sorted(bad))}')
+            check_folders(name, s.get('exclude', []))
         if self.defaults['keep'] < 1:
             raise Problem('keep must be at least 1')
         if self.copies.resolve().is_relative_to(self.stacks_dir):
@@ -250,6 +258,7 @@ class Stack:
                        and not any(pathlib.Path(m['Source']).is_relative_to(h) for h in have)})
 
     def excludes(self):
+        check_folders(self.name, self.opts['exclude'])  # these can also come from an old copy
         return [f'--exclude=/{e.strip("/")}' for e in self.opts['exclude']]
 
     def wait(self, wanted):
