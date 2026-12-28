@@ -40,10 +40,12 @@ works. Say what went wrong and what to do.
 On the page and in Discord: headings name the thing, buttons name the action, statuses are one to three words. No
 reassurance and no explanation of what is already visible. Always the same words: update, major upgrade, roll back,
 restore point, activity.
-Messages come up at the bottom of the page and fade, and never move it. What must not be missed is also an unread entry
+Messages come up at the bottom of the page and never move it. What runs has one until it ends, results fade. What must not be missed is also an unread entry
 of the log: `record()` with `quiet=True` is for routine things, which are not counted.
 A message that should notify someone starts with a sentence above the box: phones show nothing else.
-It says what happened first, then the app: "Update pending: Some App 2", "Update failed: Some App. Rolled back and running."
+It says what happened first, then the app: "Update failed: Some App. Rolled back and running."
+Discord uses the same names, groups and counts as the page: an upgrade is never called an update. It mentions the owner only
+for what waits for them: no space for a restore point, or an app not checked for a week. Never for upgrades.
 
 ## Commits and pull requests
 

@@ -11,8 +11,8 @@ backup_time = ""                      # when your backups run, such as "02:00-04
 [notify]
 # updates_file = "/etc/dockback/updates-webhook"   # what was updated
 # alerts_file = "/etc/dockback/alerts-webhook"     # what failed
-# mention = "123456789012345678"                   # your Discord user ID: pings you for major upgrades, and for apps
-                                                   # not checked for a week. Set the channel to "Only @mentions"
+# mention = "123456789012345678"                   # your Discord user ID: pings you when there is no space for a restore
+                                                   # point, and for apps not checked for a week. Set the channel to "Only @mentions"
 # avatar = "https://example.com/icon.png"          # a picture for the messages
 
 # The web page (dockback-web). It can change every app, so read "The web page" in the README first.

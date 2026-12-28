@@ -49,7 +49,7 @@ class Retry(unittest.TestCase):
         self.assertEqual(self.asked, ['one', 'two', 'two', 'two'])
         self.assertEqual(self.waits, [15 * 60, 60 * 60])
         self.assertEqual(self.unknown(), [])
-        self.assertEqual(self.sent, ['✅ All apps up to date ✅'], 'said once, when it is true')
+        self.assertEqual(self.sent, ['✅ No new updates ✅'], 'said once, when it is true')
 
     def test_an_app_that_never_answers_is_not_called_up_to_date(self):
         self.refusals = {'two': 99}
@@ -57,12 +57,12 @@ class Retry(unittest.TestCase):
         self.assertEqual(len(self.waits), len(dockback.RETRY_MINUTES))
         self.assertGreaterEqual(sum(self.waits), 6 * 3600, 'longer than the six hours over which requests are counted')
         self.assertEqual(self.unknown(), ['two'])
-        self.assertEqual(self.sent, ['⚠️ Apps not checked ⚠️'])
+        self.assertEqual(self.sent, ['⚠️ 1 app not checked ⚠️'])
 
     def test_without_retry_it_says_so_at_once(self):
         self.refusals = {'two': 1}
         self.assertEqual(self.run_it('update'), 0)
-        self.assertEqual((self.waits, self.unknown(), self.sent), ([], ['two'], ['⚠️ Apps not checked ⚠️']))
+        self.assertEqual((self.waits, self.unknown(), self.sent), ([], ['two'], ['⚠️ 1 app not checked ⚠️']))
 
     def test_after_a_week_without_an_answer_the_owner_is_pinged_once_a_week(self):
         self.refusals = {'two': 99}
@@ -75,7 +75,7 @@ class Retry(unittest.TestCase):
             clock[0], self.sent[:] = now + day * 86400, []
             self.run_it('update')
             said.append(list(self.sent))
-        quiet, ping = ['⚠️ Apps not checked ⚠️'], ['@⚠️ Not checked for a week: two']
+        quiet, ping = ['⚠️ 1 app not checked ⚠️'], ['@⚠️ Not checked for a week: two']
         self.assertEqual(said, [quiet, quiet, ping, [], ping])
         self.refusals = {}
         clock[0] += 60
@@ -83,6 +83,32 @@ class Retry(unittest.TestCase):
         self.refusals, self.sent[:] = {'two': 99}, []
         self.run_it('update')
         self.assertEqual(self.sent, quiet, 'an answer starts the week again')
+
+    def test_upgrades_are_said_once_in_the_same_message_and_mention_nobody(self):
+        found = [[('Two', 'two-db', 15, 19, False), ('One', 'one', 35, 37, True)], []]
+        real = dockback.newer_majors
+        self.addCleanup(setattr, dockback, 'newer_majors', real)
+        dockback.newer_majors = lambda cfg, stacks: found.pop(0)
+        sent, dockback.send = [], lambda cfg, kind, *e, mention=False: sent.extend((kind, mention, x) for x in e)
+        self.run_it('update')
+        self.run_it('update')
+        self.assertEqual([(k, m, x['title'], x['say']) for k, m, x in sent], [('updates', False, '✅ No new updates ✅', '')] * 2)
+        self.assertEqual([(f['name'], f['value']) for f in sent[0][2]['fields']],
+                         [('Two: two-db', 'Upgrade available: `15` → `19`'), ('One', 'Upgrade available: `35` → `36`')])
+        self.assertEqual(sent[1][2]['fields'], [])
+
+    def test_a_full_disk_is_mentioned_once_until_there_is_room_again(self):
+        full = [True]
+        real = dockback.Stack.update
+        self.addCleanup(setattr, dockback.Stack, 'update', real)
+        dockback.Stack.update = lambda st, *a: ('skipped', dockback.NO_SPACE) if full[0] and st.name == 'two' else ('same', '')
+        said = []
+        for full[0] in True, True, False, True:
+            self.sent[:] = []
+            self.run_it('update')
+            said.append([x for x in self.sent if 'skipped' in x])
+        ping = ['@⚠️ Update skipped: two. Not enough disk space.']
+        self.assertEqual(said, [ping, ['⏭️ 1 skipped ⏭️'], [], ping])
 
     def backup(self, start, now):
         """Backup time from 02:00 to 04:30, on a clock that only moves when something sleeps."""
@@ -108,7 +134,7 @@ class Retry(unittest.TestCase):
         self.backup('02:00', '03:00')
         self.assertEqual(self.run_it('--retry', 'update'), 0)
         self.assertEqual((self.asked, self.clock[0] % 86400), (['one', 'two'], 4.5 * 3600))
-        self.assertEqual(self.sent, ['✅ All apps up to date ✅'])
+        self.assertEqual(self.sent, ['✅ No new updates ✅'])
 
     def test_a_running_update_finishes_and_the_next_app_waits(self):
         for args in ['update'], ['--retry', 'update'], ['update', 'one', 'two']:

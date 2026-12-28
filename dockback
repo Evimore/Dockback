@@ -22,6 +22,7 @@ import contextlib
 import datetime
 import fcntl
 import json
+import math
 import os
 import pathlib
 import re
@@ -44,8 +45,8 @@ COMPOSE_FILES = 'compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-com
 OVERRIDES = 'compose.override.yml', 'compose.override.yaml', 'docker-compose.override.yml', 'docker-compose.override.yaml'
 DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 3, 'enabled': True,
             'busy': '', 'watch': [], 'stop_timeout': 60, 'title': '', 'link': '', 'icon': '', 'project': ''}
-GREEN, ORANGE, GRAY, RED = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000
-NOT_RUNNING, FAILED_BEFORE = 'Not running', 'New version failed before'
+GREEN, ORANGE, GRAY, RED, PURPLE = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000, 0x9B7BFF
+NOT_RUNNING, FAILED_BEFORE, NO_SPACE = 'Not running', 'New version failed before', 'Not enough disk space for a restore point'
 HISTORY_BYTES = 5_000_000
 DID, READ = [], {}  # what this process has added to the log, and the log as it was read last
 RETRY_MINUTES = 15, 60, 120, 180  # registries such as Docker Hub count requests over six hours
@@ -549,6 +550,36 @@ class Stack:
         write_json(target / 'copy.json', {'compose': self.file.read_text(), 'sources': sources, 'images': images, 'wanted': wanted,
                                           'exclude': self.opts['exclude']})
 
+    def size(self):
+        return sum(int(run('du', '-sxB1', p, timeout=1800).split()[0]) for p in self.sources().values())
+
+    def no_room(self, size):
+        return shutil.disk_usage(self.cfg.copies).free < size + self.cfg.min_free
+
+    def drop(self, ids):
+        """Remove downloaded images that have no name. Docker keeps those that a container uses."""
+        for i in ids:
+            if run('docker', 'image', 'inspect', '-f', '{{len .RepoTags}}', i, check=False).strip() == '0':
+                run('docker', 'rmi', i, check=False)
+
+    def changed(self, src, dst, exclude, *extra):
+        """How many bytes rsync would write, without writing any."""
+        out = run('rsync', '-aHxn', '--checksum', '--out-format=%i %l', *(f'--exclude=/{e.strip("/")}' for e in exclude), *extra, f'{src}/', f'{dst}/', timeout=3 * 3600)
+        return sum(int(line.rsplit(' ', 1)[1]) for line in out.splitlines() if line[1:2] == 'f')
+
+    def check_space(self, stamp):
+        """A rollback saves the current data first. It may use the space that updates leave free, since it repairs something."""
+        free = shutil.disk_usage(self.cfg.copies).free - 10**9
+        if free >= 2 * self.size():
+            return
+        need, last, info = 0, self.snapshots()[-1], self.info(stamp)
+        for key, src in self.sources().items():  # files that did not change since the last copy take no space
+            need += self.changed(src, self.copies / last / key, self.opts['exclude'])
+        for key, src in info['sources'].items():
+            need += self.changed(self.copies / stamp / key, src, info['exclude'])
+        if free < need:
+            raise Problem(f'Not enough disk space to save the current data first. Free up {math.ceil((need - free) / 10**9)} GB and try again. Nothing was changed.')
+
     def info(self, stamp):
         return json.loads((self.copies / stamp / 'copy.json').read_text())
 
@@ -653,6 +684,10 @@ class Stack:
         stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
         if not upgrade and not self.news(before):
             return 'same', ''  # found out without a download, which registries limit
+        size = self.size()
+        if self.no_room(size):
+            return 'skipped', NO_SPACE
+        had = image_id(new_ref) if upgrade else None
         for s, i in images.items():
             run('docker', 'tag', i['id'], self.tag(s, stamp))
         keep_tags = False
@@ -674,10 +709,12 @@ class Stack:
             if not (again or upgrade) and any(new[s] in bad for s in changed):
                 self.point_back(images)
                 return 'skipped', FAILED_BEFORE
-            size = sum(int(run('du', '-sxB1', p, timeout=1800).split()[0]) for p in self.sources().values())
-            if shutil.disk_usage(self.cfg.copies).free < size + self.cfg.min_free:
+            if self.no_room(size):  # the download took it
                 self.point_back(images)
-                return 'skipped', 'Not enough disk space for a restore point'
+                if upgrade and not had:
+                    run('docker', 'rmi', new_ref, check=False)
+                self.drop({new[s] for s in changed})
+                return 'skipped', NO_SPACE
             if self.cfg.backup_until():  # it started during the download
                 self.point_back(images)
                 return 'held', ''
@@ -755,15 +792,16 @@ class Stack:
     def undo(self, stamp):
         """Go back to a copy. The current data is copied first, so an undo can be undone too."""
         target = self.info(stamp)
+        for s in target['images']:
+            if not image_id(self.tag(s, stamp)):
+                raise Problem(f'the saved image for {self.name_of(s)} is gone')
+        self.check_space(stamp)
         now = self.running() or {c['Config']['Labels']['com.docker.compose.service']: c for c in self.containers()}
         refs = self.services()
         current = {s: {'ref': refs[s], 'id': c['Image']} for s, c in now.items() if s in refs}
         safety = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
         for s, i in current.items():
             run('docker', 'tag', i['id'], self.tag(s, safety))
-        for s in target['images']:
-            if not image_id(self.tag(s, stamp)):
-                raise Problem(f'the saved image for {self.name_of(s)} is gone')
         job = {'compose': self.file.read_text(), 'stack': self.name, 'copy': safety, 'images': current, 'new': {s: i['id'] for s, i in current.items()},
                'wanted': sorted(now)}
         write_json(self.cfg.journal, job)
@@ -1079,17 +1117,14 @@ def undone_embed(st, reason):
 
 
 def updated_embed(fields):
-    n = len(fields)
-    return embed(f'✅ {n} app{"s" * (n != 1)} updated ✅', GREEN, fields)
+    return embed(f'✅ {len(fields)} updated ✅', GREEN, fields)
 
 
-def waiting_embed(found, page=''):
-    """'found' holds (app title, service, version in use, newest version, whether the page can install it)."""
-    names = [f'{t} {a + 1}' if ours else f'{t} ({s} {b})' for t, s, a, b, ours in found]
-    fields = [field(f'{t}: {s}', f'`{a}` → `{b}`' + ('' if ours else ' (by hand)')) for t, s, a, b, ours in found]
-    text = 'Major upgrade. Needs your approval.' if any(f[4] for f in found) else 'Dockback does not install this one. Nothing to do now.'
-    return embed('Open Dockback' if page else 'Major upgrades', ORANGE, fields, text,
-                 say=f'⏳ Update{"s" * (len(found) > 1)} pending: {", ".join(names)}', url=page)
+def with_upgrades(e, found, page=''):
+    """Adds the upgrades that are new since the last message, named as on the page. They wait for a person and need no hurry,
+    so they never mention anyone. 'found' holds (app title, service, version in use, newest version, whether the page can install it)."""
+    more = [field(f'{t}: {s}' if s.lower() != t.lower() else t, f'Upgrade available: `{a}` → `{a + 1 if ours else b}`') for t, s, a, b, ours in found]
+    return e | {'fields': e['fields'] + more} | ({'url': page} if page and more else {})
 
 
 def late_embed(titles):
@@ -1155,9 +1190,8 @@ def send_examples(cfg):
     if not apps:
         raise Problem('the examples need at least one app with a "link" in the settings')
     send(cfg, 'updates', example(updated_embed([app_field(st, versions(st)) for st in apps[:3]])),
-         example(embed('✅ All apps up to date ✅', GREEN)),
-         example(late_embed([apps[0].title])))
-    send(cfg, 'updates', example(waiting_embed([(apps[0].title, 'app', 1, 2, True)], cfg.web.get('url'))), mention=True)
+         example(with_upgrades(embed('✅ No new updates ✅', GREEN), [(apps[0].title, 'app', 1, 2, True)], cfg.web.get('url'))))
+    send(cfg, 'updates', example(late_embed([apps[0].title])), mention=True)
     send(cfg, 'alerts', example(undone_embed(apps[0], 'app is unhealthy')))
 
 
@@ -1241,7 +1275,7 @@ def recover(cfg):
     log(f"{st.name}: rolling back: the update was interrupted")
     st.roll_back(job)
     cfg.record(st.name, 'undone', 'Interrupted', '\n'.join(LINES))
-    send(cfg, 'alerts', app_embed(st, f'⚡ Update interrupted: {st.title}. Rolled back and running.', ORANGE))
+    send(cfg, 'alerts', app_embed(st, f'❌ Update failed: {st.title}. Rolled back and running.', RED, field('Reason', 'Interrupted')))
 
 
 def waiting_now(cfg):
@@ -1334,7 +1368,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
     earlier round sent a result."""
     recover(cfg)
     paused = [] if names else cfg.paused()
-    done, skipped, waiting, alerts, stacks, left, held, checked = [], [], [], [], [], [], [], []
+    done, skipped, waiting, alerts, stacks, left, held, checked, tight = [], [], [], [], [], [], [], [], []
     for name, why in ({} if names else cfg.twice()).items():
         log(f'{name}: skipped. {why}')
     for name in names or cfg.names():
@@ -1384,6 +1418,11 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
             write_json(cfg.new_file, new | {'versions': new.get('versions', {}) | tried, 'updates': updates, 'unknown': [n for n in new.get('unknown', []) if n != name]})
             checked.append(name)
         stuck = cfg.journal.exists()
+        state = cfg.state()
+        told = state.get('space_told', [])
+        if (text == NO_SPACE) != (name in told) and not (names and text == NO_SPACE):  # mentioned once, until there is room again
+            write_json(cfg.state_file, state | {'space_told': [n for n in told if n != name] + [name] * (text == NO_SPACE)})
+            tight += [st.title] * (text == NO_SPACE)
         if result == 'updated':
             done.append(app_field(st, versions(st)))
         elif result == 'undone':
@@ -1401,18 +1440,21 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
         waiting = newer_majors(cfg, stacks)
     if not names:
         write_json(cfg.state_file, cfg.state() | {'last_run': int(time.time())})
+    page = cfg.web.get('url')
     if done:
-        send(cfg, 'updates', updated_embed(done))
-    elif not (names or alerts or left or held or said):
-        send(cfg, 'updates', embed('✅ All apps up to date ✅', GREEN))
+        send(cfg, 'updates', with_upgrades(updated_embed(done), waiting, page))
+    elif not (names or alerts or skipped or left or held or said):
+        send(cfg, 'updates', with_upgrades(embed('✅ No new updates ✅', GREEN), waiting, page))
+    elif waiting:
+        n = len({w[0] for w in waiting})
+        send(cfg, 'updates', with_upgrades(embed(f'{n} upgrade{"s" * (n > 1)}', PURPLE), waiting, page))
     late = seen(cfg, checked, left)
     if left and not names and last and (soon := [n for n in left if n not in late]):
-        send(cfg, 'updates', embed('⚠️ Apps not checked ⚠️', ORANGE, [field(cfg.stack(n).title, 'Registry limit reached or no answer') for n in soon],
+        send(cfg, 'updates', embed(f'⚠️ {len(soon)} app{"s" * (len(soon) > 1)} not checked ⚠️', ORANGE, [field(cfg.stack(n).title, 'Registry limit reached or no answer') for n in soon],
                                    'Checked again at the next auto-update.'))
     if skipped:
-        send(cfg, 'updates', embed('⏭️ Updates skipped ⏭️', GRAY, skipped))
-    if waiting:
-        send(cfg, 'updates', waiting_embed(waiting, cfg.web.get('url')), mention=True)
+        send(cfg, 'updates', embed(f'⏭️ {len(skipped)} skipped ⏭️', GRAY, skipped, say=f'⚠️ Update{"s" * (len(tight) > 1)} skipped: {", ".join(tight)}. Not enough disk space.' if tight else ''),
+             mention=bool(tight))
     send(cfg, 'alerts', *alerts)
     return int(bool(alerts or left and names)), left, held, bool(done or alerts)
 

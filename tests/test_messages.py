@@ -62,19 +62,18 @@ title = "Some App"
 link = "https://some-app.example.com"
 ''')
             self.assertEqual(dockback.main(['--config', str(tmp / 'settings.toml'), 'test-message']), 0)
-        self.assertEqual([p for p, _ in got], ['/updates'] * 4 + ['/alerts'])
+        self.assertEqual([p for p, _ in got], ['/updates'] * 3 + ['/alerts'])
         for _, body in got:
             self.assertEqual(body['avatar_url'], 'https://example.com/icon.png')
             self.assertIn('TEST', body['content'] or body['embeds'][0]['title'])
             self.assertNotIn('say', body['embeds'][0])
         self.assertEqual([b['content'] for _, b in got], [
-            '', '', '🧪 TEST: ⚠️ Not checked for a week: Some App',
-            '<@123456789012345678> 🧪 TEST: ⏳ Update pending: Some App 2',
+            '', '', '<@123456789012345678> 🧪 TEST: ⚠️ Not checked for a week: Some App',
             '🧪 TEST: ❌ Update failed: Some App. Rolled back and running.'], 'phones only show this in a notification')
-        self.assertEqual([b['allowed_mentions'] for _, b in got[2:4]], [{'parse': []}, {'users': ['123456789012345678']}])
-        self.assertEqual(got[4][1]['embeds'][0]['url'], 'https://some-app.example.com')
+        self.assertEqual([b['allowed_mentions'] for _, b in got[1:3]], [{'parse': []}, {'users': ['123456789012345678']}])
+        self.assertEqual(got[3][1]['embeds'][0]['url'], 'https://some-app.example.com')
         self.assertIn('https://some-app.example.com', got[0][1]['embeds'][0]['fields'][0]['value'])
-        self.assertEqual(got[4][1]['embeds'][0]['color'], dockback.RED)
+        self.assertEqual(got[3][1]['embeds'][0]['color'], dockback.RED)
 
     def test_the_version_of_ubuntu_is_not_the_version_of_the_app(self):
         image = {'Created': '2030-01-02T00:00', 'Config': {'Labels': {'org.opencontainers.image.version': '24.04', 'org.opencontainers.image.ref.name': 'ubuntu'}}}

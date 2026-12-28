@@ -180,7 +180,7 @@ class Good(Case):
         self.assertIn('updated 1.0 → 2.0', self.tool('update'))
         self.assertVersion(2)
         self.assertEqual(self.schema(), '2')
-        self.assertIn('✅ 1 app updated ✅', self.messages[-1][1])
+        self.assertIn('✅ 1 updated ✅', self.messages[-1][1])
         self.assertIn('`1.0` → `2.0`', self.messages[-1][1])
         self.assertEqual(self.messages[-1][0], '/updates')
         first, = self.copies()
@@ -206,6 +206,56 @@ class Good(Case):
         self.assertIn('same', self.tool('update'))
         failed = json.loads((self.tmp / 'copies' / 'state.json').read_text())['failed'][self.id]
         self.assertNotIn(self.state()['Image'], failed, 'a version you went back to is not a bad one')
+
+
+class FullDisk(Case):
+    def saved_images(self):
+        return [x for x in sh('docker', 'images', '--format', '{{.Repository}}:{{.Tag}}').splitlines() if self.id in x]
+
+    def test_an_update_checks_the_space_before_and_after_the_download(self):
+        self.publish(1)
+        self.start(self.simple())
+        self.publish(2)
+        tool, before, saved = demo.load('dockback'), self.state(), self.saved_images()
+        newest = sh('docker', 'buildx', 'imagetools', 'inspect', f'{self.image}:latest', '--format', '{{.Manifest.Digest}}')
+        real, room, pulls = shutil.disk_usage, [], []
+        self.addCleanup(setattr, shutil, 'disk_usage', real)
+        shutil.disk_usage = lambda p: real(p)._replace(free=room.pop(0))
+        run = tool.run
+        tool.run = lambda *a, **k: (pulls.append(a) if 'pull' in a else None, run(*a, **k))[1]
+        compose = tool.Stack.compose
+        tool.Stack.compose = lambda st, *a, **k: (pulls.append(a) if 'pull' in a else None, compose(st, *a, **k))[1]
+        for room[:], downloads in ([10**6], False), ([10**15, 10**6], True):
+            pulls.clear()
+            stack = tool.Config(self.conf).stack(self.id)
+            self.assertEqual(stack.update(), ('skipped', tool.NO_SPACE))
+            self.assertEqual((bool(pulls), room, self.saved_images(), self.copies()), (downloads, [], saved, []))
+            self.assertNotIn(newest, sh('docker', 'images', '--digests', '--format', '{{.Digest}}'))
+            self.assertEqual(self.state()['State']['StartedAt'], before['State']['StartedAt'])
+
+    def test_a_rollback_checks_the_space_before_anything_stops(self):
+        self.publish(1)
+        self.start(self.simple())
+        (self.data / 'big').write_bytes(os.urandom(10**7))
+        self.publish(2)
+        self.tool('update')
+        (self.data / 'later').write_bytes(os.urandom(3 * 10**6))
+        tool, before, copies, images = demo.load('dockback'), self.state(), self.copies(), self.saved_images()
+        room = [10**6]
+        real = shutil.disk_usage
+        self.addCleanup(setattr, shutil, 'disk_usage', real)
+        shutil.disk_usage = lambda p: real(p)._replace(free=10**9 + room[0])
+        with self.assertRaisesRegex(tool.Problem, 'Not enough disk space .* Free up 1 GB'):
+            tool.cmd_undo(tool.Config(self.conf), [self.id], True)
+        now = self.state()
+        self.assertEqual((now['Id'], now['State']['StartedAt']), (before['Id'], before['State']['StartedAt']))
+        self.assertEqual((self.copies(), self.saved_images()), (copies, images))
+        self.assertFalse((self.tmp / 'copies' / 'in-progress.json').exists())
+        room[0] = 8 * 10**6  # less than the app, but the file that did not change takes no space
+        self.assertEqual(tool.cmd_undo(tool.Config(self.conf), [self.id], True), 0)
+        self.assertVersion(1)
+        self.assertFalse((self.data / 'later').exists())
+        self.assertEqual((self.data / 'big').stat().st_size, 10**7)
 
 
 class Broken(Case):
@@ -362,7 +412,7 @@ class PowerCut(Case):
         self.assertVersion(1)
         self.assertEqual(self.schema(), '1')
         self.assertEqual((self.data / 'precious').read_text(), 'keep me')
-        self.assertIn('Update interrupted', self.messages[-1][1])
+        self.assertIn('Interrupted', self.messages[-1][1])
         self.assertIn('updated', self.tool('update'), 'a power cut must not count against the new version')
         self.assertVersion(2)
 
