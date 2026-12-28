@@ -275,11 +275,12 @@ class Web(unittest.TestCase):
             return json.loads((folder / 'status.json').read_text())
 
         # home, documents and the major upgrade of cloud wait; music failed
-        self.assertEqual(status(), {'waiting': 3, 'failed': 1, 'last_run': None})
+        self.assertEqual(status(), {'waiting': 3, 'failed': 1, 'last_run': None, 'last_run_text': None})
         web.core.main(['--config', str(self.conf), 'pause', 'home'])
         web.core.write_json(cfg.state_file, {'last_run': 1893456000})
         got = status()
         self.assertEqual((got['waiting'], web.datetime.datetime.fromisoformat(got['last_run']).timestamp()), (2, 1893456000))
+        self.assertRegex(got['last_run_text'], r'^(31 Dec|1 Jan)$')
         self.assertRegex(got['last_run'], r'[+-]\d\d:\d\d$')
         cfg.journal.write_text('{"stack": "photos"}')
         self.assertEqual(status()['failed'], 2)

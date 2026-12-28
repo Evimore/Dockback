@@ -828,8 +828,9 @@ def write_status(cfg):
         if cfg.journal.exists():
             failed.add(read_json(cfg.journal, {}).get('stack'))
         zone = zoneinfo.ZoneInfo(cfg.web['timezone']) if cfg.web.get('timezone') else None
+        ran = datetime.datetime.fromtimestamp(ran, datetime.UTC).astimezone(zone) if ran else None
         status = {'waiting': len(waiting - failed - set(cfg.paused())), 'failed': len(failed),
-                  'last_run': datetime.datetime.fromtimestamp(ran, datetime.UTC).astimezone(zone).isoformat() if ran else None}
+                  'last_run': ran.isoformat() if ran else None, 'last_run_text': f'{ran.day} {ran:%b}' if ran else None}
         target = pathlib.Path(cfg.status_file)
         owner = target.parent.stat()
         fd, tmp = tempfile.mkstemp(prefix='.dockback-', dir=target.parent)
