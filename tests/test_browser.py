@@ -48,7 +48,7 @@ class Browser(Base):
     def test_a_badge_filters_and_a_second_click_shows_everything(self):
         p, everything = self.page, self.shown()
         asked = []
-        p.on('request', lambda r: asked.append(r.url))
+        p.on('request', lambda r: asked.append(r.url) if not r.url.endswith('/icon.svg') else None)  # Chromium asks for it again when the address changes
         badge = p.locator('[data-show=updates]')
         badge.click()
         self.assertEqual((self.shown(), p.url), (['Documents', 'Home'], self.url + '/?show=updates'))
