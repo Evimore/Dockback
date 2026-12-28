@@ -78,6 +78,30 @@ class Browser(Base):
         p.wait_for_selector('.apps')
         self.assertEqual((len(self.shown()), p.evaluate('scrollY'), p.title()), (6, 150, 'Dockback'))
 
+    def test_a_card_opens_its_app_wherever_it_is_clicked(self):
+        p = self.page
+        narrow = "document.querySelectorAll('.version').forEach(v => { v.style.maxWidth = '1.5rem'; }); dispatchEvent(new Event('resize'))"
+        p.evaluate(narrow)
+        card = p.locator('.card.app', has_text='Documents')
+        self.assertGreater(card.locator('.tip').count(), 1)
+        spots = [card.locator('.tip').nth(i) for i in range(card.locator('.tip').count())] + [card.locator('.pic')]
+        for spot in spots:
+            box = spot.bounding_box()
+            if 'tip' in (spot.get_attribute('class') or ''):
+                spot.hover()
+                self.assertTrue(p.locator('#tip').is_visible())
+            p.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+            p.wait_for_selector('h1:has-text("Documents")')
+            self.assertFalse(p.locator('#tip').is_visible())
+            p.go_back()
+            p.wait_for_selector('.apps')
+            p.wait_for_selector('html:not(.loading)', state='attached')
+            p.evaluate(narrow)
+        p.goto(self.url + '/app/documents')
+        p.evaluate('window.same = true')
+        p.locator('.head .tip').first.click()  # no hover on a phone: a tap shows what the badge says
+        self.assertEqual(p.locator('#tip').inner_text(), 'documents')
+
     def test_an_update_is_followed_and_the_rest_stays(self):
         p, asked = self.page, []
 

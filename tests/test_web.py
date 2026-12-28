@@ -300,8 +300,8 @@ class Web(Base):
     def test_badges_say_what_waits_and_for_which_container(self):
         self.set_up_and_log_in()
         home, app = self.ask('GET', '/').text, self.ask('GET', '/app/cloud').text
-        self.assertIn('>2 upgrades<span class="hide">: cloud\ncloud-db</span></button>', home)
-        self.assertIn('>1 update<span class="hide">: home</span></button>', home)
+        self.assertIn('>2 upgrades<span class="hide">: cloud\ncloud-db</span></a>', home)
+        self.assertIn('>1 update<span class="hide">: home</span></a>', home)
         self.assertNotIn('Upgrades</h2>', home + app)
         cards = home[home.index('<ul class="apps">'):home.index('Recent activity')]
         self.assertNotIn('16.4', cards, 'other services are only on the page of their app')

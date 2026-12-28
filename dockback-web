@@ -85,8 +85,8 @@ background:radial-gradient(120% 160% at 0 0,#1a6c86 0,#0d3b4c 60%,#0a2f3d 100%);
 .app{position:relative;gap:.85rem;align-items:center}.app>div:not(.pic,.badges){min-width:0;flex:1}.app strong a{color:inherit;text-decoration:none}
 .app strong a::after{content:"";position:absolute;inset:0;border-radius:1.1rem}.app strong a:focus-visible{outline:0}.app strong a:focus-visible::after{outline:3px solid var(--rust);outline-offset:2px}
 .badges{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;flex:none}.app .badges{flex-direction:column;align-items:flex-end}.pill.up{background:var(--up-bg);color:var(--up)}
-.tip{position:relative;z-index:1;cursor:help}button.pill{border:0;min-height:0;font-size:.78rem;padding:.2rem .6rem;border-radius:1rem;line-height:1.5}button.pill:hover{filter:brightness(.96)}
-button.pill::before{content:"";position:absolute;inset:-.45rem -.3rem}.app button.pill::before{inset:-.17rem -.6rem}
+.tip{position:relative;z-index:1;cursor:help}a.tip{cursor:pointer}.app a.pill,a.version{text-decoration:none}a.version{color:var(--soft)}button.pill{border:0;min-height:0;font-size:.78rem;padding:.2rem .6rem;border-radius:1rem;line-height:1.5}.pill.tip:hover{filter:brightness(.96)}
+.pill.tip::before{content:"";position:absolute;inset:-.45rem -.3rem}.app .pill.tip::before{inset:-.17rem -.6rem}
 #tip{position:fixed;z-index:20;max-width:min(21rem,calc(100vw - 1rem));background:#0a2630;color:#eef6f7;border:1px solid #ffffff2b;border-radius:.7rem;padding:.6rem .8rem;font-size:.875rem;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;box-shadow:0 8px 28px #0006}
 .service strong{overflow-wrap:anywhere}.service .button{min-height:36px;padding:.35rem .85rem;font-size:.9rem}.service .badges{justify-content:flex-end}
 .file{display:flex;gap:.8rem;align-items:center}.file .pic{width:44px;height:44px}.file input{padding:.4rem}.file input::file-selector-button{font:inherit;font-weight:600;border:0;border-radius:.45rem;background:var(--tint);color:var(--ink);padding:.35rem .8rem;margin-right:.8rem;cursor:pointer}
@@ -156,7 +156,7 @@ const fade = () => document.querySelectorAll('[data-fade]').forEach(note => setT
 // Badges and cut-off versions explain themselves: with the mouse, a tap or the keyboard.
 const tip = document.createElement('div');
 tip.id = 'tip'; tip.hidden = true; tip.setAttribute('aria-hidden', 'true');
-let at = null, pinned = false, leaving;
+let at = null, pinned = false, moved = true, leaving;
 const close = () => { clearTimeout(leaving); at = null; pinned = false; tip.hidden = true; };
 const show = (el, pin) => {
   clearTimeout(leaving);
@@ -174,16 +174,21 @@ const tips = () => {
   document.body.append(tip);
   const on = ev => ev.target.closest?.('.tip');
   document.addEventListener('pointerover', ev => {
-    if (ev.pointerType !== 'mouse') return;
+    if (ev.pointerType !== 'mouse' || !moved) return;
     if (on(ev)) show(on(ev), false);
     else if (tip.contains(ev.target)) clearTimeout(leaving);
     else if (at && !pinned) { clearTimeout(leaving); leaving = setTimeout(close, 150); }
+  });
+  document.addEventListener('pointermove', ev => {  // on a new page nothing pops up under a mouse that stands still
+    if (moved || ev.pointerType !== 'mouse') return;
+    moved = true;
+    if (on(ev)) show(on(ev), false);
   });
   document.addEventListener('focusin', ev => { if (on(ev)?.matches(':focus-visible')) show(on(ev), false); });
   document.addEventListener('focusout', ev => { if (on(ev) === at && !tip.hidden) close(); });
   document.addEventListener('click', ev => {
     const el = on(ev);
-    if (el && !(at === el && pinned)) show(el, true);
+    if (el && !el.matches('a') && !(at === el && pinned)) show(el, true);  // a link opens its page, which says the same
     else if (!tip.contains(ev.target)) close();
   });
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
@@ -193,7 +198,7 @@ const tips = () => {
 const cut = () => document.querySelectorAll('.version').forEach(v => {
   const long = v.scrollWidth > v.clientWidth;
   v.classList.toggle('tip', long);
-  if (long) v.tabIndex = 0; else v.removeAttribute('tabindex');
+  v.tabIndex = long ? 0 : -1;
 });
 const pictures = () => document.querySelectorAll('.pic img').forEach(img => {
   const letter = () => { img.parentNode.textContent = img.dataset.letter; };
@@ -256,6 +261,7 @@ const visit = async (to, push) => {
     if (shown && (text === now || typing())) return;
     if (!shown && push) { history.replaceState({y: scrollY}, ''); history.pushState(null, '', to); }
     now = text;
+    if (!shown) moved = false;
     put(read(text), shown);
     if (!shown) {
       scrollTo(0, push ? 0 : history.state?.y ?? 0);
@@ -810,22 +816,24 @@ class Page:
         return f'<details><summary class="small">Details</summary><pre>{e(log)}</pre></details>' if log else ''
 
     @staticmethod
-    def badge(text, about, kind):
-        return f'<button type="button" class="pill {kind} tip">{text}<span class="hide">: {e(about)}</span></button>'
+    def badge(text, about, kind, link=''):
+        start, end = (f'a href="{link}"', 'a') if link else ('button type="button"', 'button')
+        return f'<{start} class="pill {kind} tip">{text}<span class="hide">: {e(about)}</span></{end}>'
 
-    def badges(self, app):
-        """How an app is doing, and how many of its services have something new. "Up to date" is only said when nothing waits."""
+    def badges(self, app, link=''):
+        """How an app is doing, and how many of its services have something new. "Up to date" is only said when nothing waits.
+        With a link they open that page, and without one a click keeps the tooltip open."""
         waits, word = '', app['word']
         about = {'Update failed': app['last'] and self.what(app['last']), 'Paused': 'Auto-updates skip this app.',
                  'Rolled back': 'Auto-updates skip this version.', 'Stopped': 'Only running apps are updated.',
                  'Not checked': 'The registry limit was reached or it did not answer. Retries every hour.' if self.looked else ''}.get(word)
         if word in ('Unhealthy', 'Restarting'):
             about = '\n'.join(p['name'] for p in app['parts'] if p['kind'] == 'bad')
-        state = self.badge(word, about, app['kind']) if about else self.pill(app)
+        state = self.badge(word, about, app['kind'], link) if about else self.pill(app)
         # a failed update is said once, not as an update that waits too
         for names, what, kind in ([] if word == 'Update failed' else app['updates'], 'update', 'warn'), (app['upgrades'], 'upgrade', 'up'):
             if names:
-                waits += self.badge(f'{len(names)} {what}{"s" * (len(names) != 1)}', '\n'.join(names), kind)
+                waits += self.badge(f'{len(names)} {what}{"s" * (len(names) != 1)}', '\n'.join(names), kind, link)
         quiet = waits and app['word'] in ('Up to date', 'Update available', 'Upgrade available')
         return f'<div class="badges">{"" if quiet else state}{waits}</div>'
 
@@ -902,7 +910,7 @@ class Page:
         groups = {a['name']: [k for k, (_, _, found) in lines.items() if a in found] for a in apps}
         cards = ''.join(
             f'<li data-in="{" ".join(groups[a["name"]])}"{" hidden" if show in lines and show not in groups[a["name"]] else ""}><div class="card app">{self.picture(a)}<div><strong><a href="/app/{q(a["name"])}">{e(a["title"])}</a></strong>'
-            f'<span class="small soft version">{e(a["version"])}</span></div>{self.badges(a)}</div></li>' for a in apps)
+            f'<a class="small version" tabindex="-1" href="/app/{q(a["name"])}">{e(a["version"])}</a></div>{self.badges(a, "/app/" + q(a["name"]))}</div></li>' for a in apps)
         recent = self.history_rows(self.cfg.history(limit=5))
         filters = ''.join(f'<a role="button" class="pill {kind}" href="/?show={k}" data-show="{k}" aria-pressed="{str(k == show).lower()}">{len(found)} {text.format(s="s" * (len(found) != 1))}</a>'
                           for k, (kind, text, found) in lines.items())
