@@ -150,9 +150,9 @@ class Browser(Base):
         p.click('text=Check for updates')
         p.wait_for_selector('.toast')
         self.assertEqual(p.evaluate(place), before)
+        p.wait_for_timeout(500)  # it has come up
         box = p.locator('.toast').bounding_box()
         self.assertLessEqual(box['y'] + box['height'], 500)
-        p.wait_for_timeout(300)
         p.hover('.toast')  # reading takes as long as it takes
         self.assertEqual(p.evaluate("getComputedStyle(document.querySelector('.toast')).animationPlayState"), 'paused')
 
