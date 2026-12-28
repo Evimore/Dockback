@@ -40,7 +40,7 @@ class Log(Retry):
         self.assertNotIn('hunter', self.cfg.history_file.read_text())
 
     def test_a_check_says_what_it_found_and_is_only_news_when_something_is(self):
-        found = {'updates': {'two': ['app']}, 'versions': {'two/app': ['sha', '2.0']}, 'majors': {'one/db': {'have': 16, 'newest': 18, 'upgrade': False}}, 'unknown': []}
+        found = {'updates': {'two': ['app', 'db']}, 'versions': {'two/app': ['sha', '2.0'], 'two/db': ['sha', '']}, 'majors': {'one/db': {'have': 16, 'newest': 18, 'upgrade': False}}, 'unknown': []}
         self.addCleanup(setattr, dockback, 'look', dockback.look)
         self.addCleanup(setattr, dockback.Stack, 'name_of', dockback.Stack.name_of)
         dockback.Stack.name_of = lambda st, s: s
@@ -49,7 +49,7 @@ class Log(Retry):
             self.run_it('--auto', 'look')
         again, first = self.entries()
         self.assertEqual((first['text'], first['auto']), ('1 update, 1 upgrade', True))
-        self.assertEqual(first['details'], 'Checked 2 apps\n\nUpdates\n  two: app 2.0\n\nUpgrades\n  one: db 16 → 18\n')
+        self.assertEqual(first['details'], 'Checked 2 apps\n\nUpdates\n  two: app 2.0\n  two: db newer build\n\nUpgrades\n  one: db 16 → 18\n')
         self.assertEqual((first.get('quiet'), again.get('quiet'), self.cfg.unread()), (None, True, {1}))
 
         def broken(cfg, names):

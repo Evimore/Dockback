@@ -1009,7 +1009,7 @@ def look_and_record(cfg, names, auto=False):
     missed = [st.title for st in stacks if st.name in unknown]
     parts = (('Updates', updates), ('Upgrades', upgrades), ('Not checked', missed), ('Up to date', fine),
              ('Messages', [x for x in LINES[said:] if 'failed: ' in x or 'could not' in x]))
-    counts = [f'{len(x)} {word}{"s" * (len(x) != 1)}' for word, x in (('update', updates), ('upgrade', upgrades)) if x]
+    counts = [f'{n} {word}{"s" * (n != 1)}' for word, x in (('update', updates), ('upgrade', upgrades)) if (n := len({a.split(': ')[0] for a in x}))]  # apps, as on the page
     text = ', '.join(counts + ([f'{len(missed)} not checked'] if missed else [])) or ('Up to date' if names else 'All apps up to date')
     seen_before = [before.get('versions', {}), before.get('majors', {}), before.get('unknown', [])]
     news = any(seen_before[0].get(k) != v for k, v in versions.items()) or any(seen_before[1].get(k) != m for k, m in new.get('majors', {}).items())
