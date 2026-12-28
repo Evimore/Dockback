@@ -59,9 +59,9 @@ stroke-linecap="round"/></svg>'''
 
 CSS = '''
 :root{color-scheme:light dark;--bg:#eef3f3;--card:#fff;--ink:#10262e;--soft:#566d75;--line:#d5e0e1;--sea:#0d5c73;--sea-ink:#fff;
---tint:#e2eef0;--go:#1b7a4b;--go-bg:#dff3e7;--warn:#8f4a00;--warn-bg:#ffebd6;--bad:#b3261e;--bad-bg:#fde4e1;--rust:#e8702a;--up:#6d4fc4;--up-bg:#ece6fb;--shade:0 1px 2px #0d3b4c14,0 6px 20px #0d3b4c0d}
+--tint:#e2eef0;--go:#1b7a4b;--go-bg:#dff3e7;--warn:#8f4a00;--warn-bg:#ffebd6;--bad:#b3261e;--bad-bg:#fde4e1;--rust:#e8702a;--up:#6d4fc4;--up-bg:#ece6fb;--quiet:#566d75;--shade:0 1px 2px #0d3b4c14,0 6px 20px #0d3b4c0d}
 @media(prefers-color-scheme:dark){:root{--bg:#0a181e;--card:#11252d;--ink:#e6f0f1;--soft:#94abb2;--line:#213a44;--sea:#7fd0e3;
---sea-ink:#06242d;--tint:#18323c;--go:#7fdca8;--go-bg:#12382a;--warn:#ffbd80;--warn-bg:#402710;--bad:#ffaca4;--bad-bg:#451a18;--up:#bba8ff;--up-bg:#2d2450;--shade:none}}
+--sea-ink:#06242d;--tint:#18323c;--go:#7fdca8;--go-bg:#12382a;--warn:#ffbd80;--warn-bg:#402710;--bad:#ffaca4;--bad-bg:#451a18;--up:#bba8ff;--up-bg:#2d2450;--quiet:#94abb2;--shade:none}}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .skip{position:absolute;left:.6rem;top:-4rem;z-index:9;background:var(--card);color:var(--ink);padding:.6rem 1rem;border-radius:.6rem}.skip:focus{top:.6rem}main:focus{outline:0}
 *{box-sizing:border-box}
@@ -77,15 +77,11 @@ main{max-width:66rem;margin:auto;padding:1.5rem 1rem 4rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:1.1rem;padding:1.1rem;box-shadow:var(--shade)}
 .hero{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;align-items:center;padding:1.2rem 1.4rem;border:0;border-radius:1.5rem;color:#fff;
 background:radial-gradient(120% 160% at 0 0,#1a6c86 0,#0d3b4c 60%,#0a2f3d 100%);--soft:#b5d0d8;--sea:#fff}
-.hero a{color:inherit}.hero .act{display:grid;gap:.6rem;justify-items:end;flex:1 1 20rem;text-align:right}.hero button{background:#ffffff1a;color:#fff;border-color:#ffffff40;padding:.5rem .95rem}
+.hero a:not(.pill){color:inherit}.hero .act{display:grid;gap:.6rem;justify-items:end;margin-left:auto;text-align:right}.hero button{background:#ffffff1a;color:#fff;border-color:#ffffff40;padding:.5rem .95rem}
 .hero button:hover{background:#ffffff2e;border-color:#ffffff80}.hero .main{background:var(--rust);border-color:var(--rust);color:#241003}.hero .main:hover{background:#f48746;border-color:#f48746;filter:none}
-.ring{position:relative;width:104px;height:104px;flex:none}.ring svg{width:100%;height:100%;transform:rotate(-90deg);display:block}.ring circle{fill:none;stroke-width:11;stroke:#ffffff24}
-.ring .r-go{stroke:#4fc98a}.ring .r-warn{stroke:#ff9a4d}.ring .r-up{stroke:#b49bff}.ring .r-bad{stroke:#ff7a70}.ring .r-rest{stroke:#6f929d}.ring circle+circle{animation:draw .9s ease-out both}
-.still .ring circle{animation:none}@keyframes draw{from{stroke-dasharray:0 100}}
-.ring p{position:absolute;inset:0;margin:0;display:grid;place-content:center;font-size:2rem;font-weight:700;line-height:1;color:#4fc98a}.ring .c-warn{color:#ff9a4d}.ring .c-up{color:#b49bff}.ring .c-bad{color:#ff7a70}
-.legend{display:grid;gap:.1rem;margin:0;padding:0;list-style:none}.legend a{display:grid;grid-template-columns:.7rem 1.9rem auto;gap:.55rem;align-items:center;padding:.2rem .6rem .2rem .3rem;border-radius:.5rem;text-decoration:none}
-.legend b{text-align:right;font-size:1.15rem;line-height:1.4;font-variant-numeric:tabular-nums}.legend a::before{content:"";width:.7rem;height:.7rem;border-radius:50%;background:#6f929d}.legend .r-go a::before{background:#4fc98a}.legend .r-warn a::before{background:#ff9a4d}
-.legend .r-up a::before{background:#b49bff}.legend .r-bad a::before{background:#ff7a70}.legend a:hover,.legend [aria-current]{background:#ffffff1f}
+.filters{display:flex;flex-wrap:wrap;gap:.6rem;flex:1 1 20rem}.filters .pill{font-size:1.05rem;padding:.5rem 1.05rem;border-radius:2rem;text-decoration:none;font-variant-numeric:tabular-nums;transition:opacity .15s}
+.filters .pill:not(.warn,.up,.go,.bad){color:var(--quiet)}.filters .pill:hover{filter:brightness(1.12)}.filters:has([aria-pressed=true]) .pill{opacity:.5}
+.filters .pill[aria-pressed=true]{opacity:1;box-shadow:0 0 0 2px #0d3b4c,0 0 0 4px #fff}.filters .pill:focus-visible{outline-offset:5px;opacity:1}
 .app{position:relative;gap:.85rem;align-items:center}.app>div:not(.pic,.badges){min-width:0;flex:1}.app strong a{color:inherit;text-decoration:none}
 .app strong a::after{content:"";position:absolute;inset:0;border-radius:1.1rem}.app strong a:focus-visible{outline:0}.app strong a:focus-visible::after{outline:3px solid var(--rust);outline-offset:2px}
 .badges{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;flex:none}.app .badges{flex-direction:column;align-items:flex-end}.pill.up{background:var(--up-bg);color:var(--up)}
@@ -104,7 +100,7 @@ button.pill::before{content:"";position:absolute;inset:-.45rem -.3rem}.app butto
 .set{max-width:44rem}.set .card>input[type=hidden]+div:not(.two)>label:first-child,.set .check+.two label{margin-top:.6rem}.set .card>input[type=hidden]+div:not(.two)>label:first-child,.set input[type=hidden]+.two>div:first-child>label{margin-top:0}@media(min-width:46rem){.set input[type=hidden]+.two>div:nth-child(2)>label{margin-top:0}}.set .hint~.check,.set div+.check{margin-top:.8rem}select,input:not([type=checkbox],[type=file]){height:2.9rem}.set .hint{color:var(--soft);font-size:.875rem;margin-top:.35rem}.set .two{display:grid;gap:0 1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
 .set .save{margin-top:1.3rem}.check{display:flex;gap:.6rem;align-items:center;font-weight:600;margin:0}.check input{margin:0;width:1.25rem;height:1.25rem;min-height:0;accent-color:var(--sea);flex:none}
 .links{display:flex;flex-wrap:wrap;gap:.2rem 1rem}
-.hero p{margin-top:.35rem}.row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.hero strong+p{margin-top:.35rem}.row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
 form{margin:0}button,.button{font:inherit;font-weight:600;border-radius:.65rem;padding:.65rem 1.05rem;min-height:44px;border:1px solid var(--line);
 background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 button:hover,.button:hover{border-color:var(--sea)}.main{background:var(--sea);border-color:var(--sea);color:var(--sea-ink)}
@@ -119,38 +115,41 @@ code{font:.9em/1.6 ui-monospace,Menlo,Consolas,monospace;background:var(--tint);
 .pill{font-size:.78rem;font-weight:600;padding:.2rem .6rem;border-radius:1rem;white-space:nowrap;background:var(--tint);color:var(--soft);flex:none}
 .pill.go{background:var(--go-bg);color:var(--go)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.bad{background:var(--bad-bg);color:var(--bad)}
 .note{position:relative;border-radius:1rem;padding:1rem 1.1rem;margin-bottom:1rem;background:var(--tint)}.note.go{background:var(--go-bg)}.note.warn{background:var(--warn-bg)}.note.bad{background:var(--bad-bg)}
-.note form{margin-top:.8rem}
+.note form{margin-top:.8rem}.toast{position:fixed;z-index:15;left:50%;bottom:1.2rem;transform:translateX(-50%);margin:0;width:max-content;max-width:calc(100vw - 2rem);font-weight:600;box-shadow:0 8px 28px #0006}
+.loading body::before{content:"";position:fixed;z-index:30;inset:0 0 auto;height:3px;background:var(--rust);transform-origin:0;animation:load 3s .15s ease-out both}@keyframes load{from{transform:scaleX(0)}to{transform:scaleX(.9)}}
 .list{padding:0;margin:0;list-style:none}.list>li{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:space-between;padding:.85rem 0;border-top:1px solid var(--line)}
 .list>li:first-child{border-top:0;padding-top:0}.list>li:last-child{padding-bottom:0}.list>li>div{min-width:0;flex:1 1 14rem;overflow-wrap:anywhere}
 .head{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin:.6rem 0 1.3rem}.head .pic{width:60px;height:60px;font-size:1.6rem}.head .pic img{width:44px;height:44px}
 .head>div:nth-child(2){flex:1 1 12rem;min-width:0}
-.bar{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:2rem 0 .7rem}.bar h2{margin:0}.bar h2+a{margin-right:auto}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:2rem 0 .7rem}.bar h2{margin:0}
 input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:.65rem;padding:.6rem .85rem;min-height:44px;width:100%}
 textarea{min-height:5rem;resize:vertical}.bar input{max-width:13rem}label{display:block;font-weight:600;margin:1rem 0 .35rem}
 details{margin-top:.8rem}summary{cursor:pointer;font-weight:600;padding:.4rem 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.82rem/1.5 ui-monospace,Menlo,Consolas,monospace;margin:.5rem 0 0;max-height:18rem;overflow:auto}
 .spin{width:1.1rem;height:1.1rem;border-radius:50%;border:3px solid var(--line);border-top-color:var(--rust);animation:s 1s linear infinite;flex:none}
-@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}.ring circle+circle{animation:none}.app{transition:none}}
+@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation-duration:6s}.app,.filters .pill{transition:none}}
 .gate{max-width:25rem;margin:8vh auto 0}.gate .card{padding:1.6rem}.gate svg{width:56px;height:56px;margin-bottom:1rem}.gate button{width:100%;justify-content:center;margin-top:1.1rem}
 .ask{max-width:38rem;margin:auto;padding:1.5rem}.ask p{margin-top:.6rem}.ask ul{padding-left:1.2rem}.ask li{margin:.4rem 0}
 [hidden]{display:none!important}@media(max-width:46rem){.hero{padding:1.1rem;gap:1rem 1.2rem}.hero .act{flex:1 0 100%;justify-items:start;text-align:left}}
-@media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.ring{width:84px;height:84px}.hero{gap:.9rem .8rem}.legend{flex:1}.event.dated{flex-wrap:wrap!important}.event.dated time{flex:1 0 100%}.event.dated:has(.pic) time{padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}}
+@media(max-width:30rem){.service .badges{flex:1 0 100%;justify-content:flex-start}.event.dated{flex-wrap:wrap!important}.event.dated time{flex:1 0 100%}.event.dated:has(.pic) time{padding-left:calc(36px + 1rem)}nav a,nav button{padding:.55rem .5rem}}
 '''
 
 SCRIPT = '''
-const find = () => {
+// The badges on top and the search box, together.
+const filter = () => {
   const box = document.querySelector('#find');
   if (!box) return;
-  const show = () => {
-    let left = 0;
-    for (const li of document.querySelectorAll('.apps li')) {
-      li.hidden = !li.textContent.toLowerCase().includes(box.value.trim().toLowerCase());
-      left += !li.hidden;
-    }
-    document.querySelector('#none').hidden = left > 0;
-  };
-  box.addEventListener('input', show);
+  const badges = [...document.querySelectorAll('[data-show]')], words = box.value.trim().toLowerCase();
+  const on = badges.find(b => b.dataset.show === new URLSearchParams(location.search).get('show'))?.dataset.show;
+  for (const b of badges) b.setAttribute('aria-pressed', b.dataset.show === on);
+  let left = 0;
+  for (const li of document.querySelectorAll('.apps li')) {
+    li.hidden = !!on && !li.dataset.in.split(' ').includes(on) || !li.querySelector('strong').textContent.toLowerCase().includes(words);
+    left += !li.hidden;
+  }
+  document.querySelector('#none').hidden = left > 0;
 };
+document.addEventListener('input', ev => { if (ev.target.id === 'find') filter(); });
 const fade = () => document.querySelectorAll('[data-fade]').forEach(note => setTimeout(() => {
   if (!note.querySelector('details[open]')) note.remove();
 }, 8000));
@@ -217,31 +216,135 @@ const upload = () => document.querySelector('#file')?.addEventListener('change',
   reader.onload = () => { img.src = reader.result; };
   reader.readAsDataURL(file);
 });
-const typing = () => [...document.querySelectorAll('main input:not([type=hidden]), main textarea')].some(i =>
+const typing = () => [...document.querySelectorAll('main input:not([type=hidden], #find), main textarea')].some(i =>
   i === document.activeElement || (i.type === 'checkbox' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue));
-document.addEventListener('submit', ev => setTimeout(() =>
-  ev.target.querySelectorAll('button').forEach(b => { b.disabled = true; })));
-const follow = async () => {
-  if (!document.querySelector('[data-busy]')) return;
-  try {
-    const answer = await fetch(location.href, {headers: {'X-Poll': '1'}});
-    const open = document.querySelector('.note details')?.open;
-    const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
-    if (!typing()) {
-      document.documentElement.classList.add('still');
-      document.querySelector('main').replaceWith(page.querySelector('main'));
-      const more = document.querySelector('.note details');
-      if (more && open) more.open = true;
-      if (at && !at.isConnected) close();
-      find(); pictures(); fade(); upload(); cut();
-    }
-  } catch { /* the page may be restarting: try again */ }
-  setTimeout(follow, 2000);
+
+// The pages work without what follows. With it, only what changed is replaced: no reloads, and the place on the page stays.
+const read = text => new DOMParser().parseFromString(text, 'text/html');
+const seen = new Map();  // pages as they were last, to show at once while the newest is on its way
+let now = '', visits = 0, polling, turning;
+const say = (text, good) => {
+  document.querySelector('.toast')?.remove();
+  const note = document.createElement('div');
+  note.className = 'note toast ' + (good ? 'go' : 'bad');
+  note.setAttribute('role', good ? 'status' : 'alert');
+  note.textContent = text;
+  document.body.append(note);
+  setTimeout(() => note.remove(), good ? 4000 : 10000);
 };
-// The page changes by itself when backup time begins or ends.
-const turn = document.querySelector('[data-turn]')?.dataset.turn;
-if (turn) { const again = () => typing() ? setTimeout(again, 60000) : location.reload(); setTimeout(again, turn * 1000 + 2000); }
-find(); pictures(); fade(); upload(); tips(); cut(); document.fonts?.ready.then(cut); setTimeout(follow, 1500);
+const put = (page, same) => {
+  const box = document.querySelector('#find'), on = document.activeElement, words = on?.textContent, search = on === box && box?.selectionStart;
+  const open = [...document.querySelectorAll('main details')].map(d => d.open);
+  document.title = page.title;
+  document.body.replaceChildren(...page.body.childNodes, tip);
+  if (at && !at.isConnected) close();
+  if (same) {
+    const next = document.querySelector('#find');
+    if (box && next) next.value = box.value;
+    document.querySelectorAll('main details').forEach((d, i) => { d.open = open[i] ?? d.open; });
+    if (typeof search === 'number') { next?.focus({preventScroll: true}); next?.setSelectionRange(search, search); }
+    else if (words && on.matches('a, button')) {
+      [...document.querySelectorAll('main a, main button')].find(x => x.textContent === words)?.focus({preventScroll: true, focusVisible: false});
+    }
+  }
+  start();
+};
+const visit = async (to, push) => {
+  const mine = ++visits, key = to.pathname + to.search, early = seen.get(key);
+  let shown = false;
+  const show = text => {
+    if (shown && (text === now || typing())) return;
+    if (!shown && push) { history.replaceState({y: scrollY}, ''); history.pushState(null, '', to); }
+    now = text;
+    put(read(text), shown);
+    if (!shown) {
+      scrollTo(0, push ? 0 : history.state?.y ?? 0);
+      if (push) document.querySelector('main')?.focus({preventScroll: true});
+    }
+    shown = true;
+  };
+  if (early) show(early);
+  document.documentElement.classList.add('loading');
+  try {
+    const answer = await fetch(to), text = await answer.text();
+    if (mine !== visits) return;
+    if (answer.ok) seen.set(key, text);
+    show(text);
+  } catch {
+    if (mine === visits) location.href = to;  // such as a login in front of this page that has expired
+  } finally {
+    if (mine === visits) document.documentElement.classList.remove('loading');
+  }
+};
+const refresh = async () => {
+  const mine = visits;
+  try {
+    const answer = await fetch(location.href), text = await answer.text();
+    if (mine !== visits || !answer.ok || text === now || typing()) return;
+    now = text;
+    put(read(text), true);
+  } catch { /* the page may be restarting: try again */ } finally { poll(); }
+};
+const poll = () => {
+  clearTimeout(polling);
+  if (document.querySelector('[data-busy]')) polling = setTimeout(refresh, 1500);
+};
+document.addEventListener('submit', async ev => {
+  const form = ev.target, body = new URLSearchParams(new FormData(form)), buttons = [...form.querySelectorAll('button')];
+  const to = new URL(form.getAttribute('action'), location);
+  setTimeout(() => buttons.forEach(b => { b.disabled = true; }));
+  if (!to.pathname.startsWith('/do/')) return;
+  ev.preventDefault();
+  const mine = ++visits;
+  if (to.pathname === '/do/dismiss') form.closest('.note').remove();
+  const back = (text, good) => { say(text, good); buttons.forEach(b => { b.disabled = false; }); poll(); };
+  try {
+    const answer = await fetch(to, {method: 'POST', body}), text = await answer.text(), page = read(text);
+    seen.clear();
+    if (mine !== visits) return;
+    const gate = page.querySelector('.gate'), wrong = page.querySelector('.note.bad[role=alert]');
+    if (gate && !gate.querySelector('form')) return back([...gate.querySelectorAll('h1, p.soft')].map(x => x.textContent).join('. '), answer.ok);
+    if (!answer.ok) return back(wrong?.textContent ?? 'That did not work.', false);  // what was typed stays
+    const where = new URL(answer.url).pathname;
+    const same = where === location.pathname;
+    if (!same) { history.replaceState({y: scrollY}, ''); history.pushState(null, '', where); }
+    now = '';
+    put(page, same);
+    if (!same) scrollTo(0, 0);
+  } catch {
+    if (mine === visits) back('No answer from Dockback. Reload the page before you try again.', false);
+  }
+});
+document.addEventListener('click', ev => {
+  const a = ev.target.closest?.('a[href]');
+  if (!a || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || a.target || a.origin !== location.origin) return;
+  if (a.dataset.show) {
+    ev.preventDefault();
+    history.replaceState(history.state, '', a.getAttribute('aria-pressed') === 'true' ? '/' : '/?show=' + a.dataset.show);
+    return filter();
+  }
+  if (a.hash || !document.querySelector('header')) return;
+  ev.preventDefault();
+  visit(new URL(a.href), true);
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === ' ' && ev.target.matches?.('[data-show]')) { ev.preventDefault(); ev.target.click(); }
+});
+addEventListener('popstate', () => visit(new URL(location), false));
+addEventListener('pagehide', () => history.replaceState({y: scrollY}, ''));
+let away = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) away = Date.now(); else if (Date.now() - away > 30000 && document.querySelector('header')) refresh();
+});
+const start = () => {
+  filter(); pictures(); fade(); upload(); cut(); poll();
+  clearTimeout(turning);  // the page changes by itself when backup time begins or ends
+  const turn = document.querySelector('[data-turn]')?.dataset.turn;
+  if (turn) turning = setTimeout(refresh, turn * 1000 + 2000);
+};
+history.scrollRestoration = 'manual';
+tips(); start(); document.fonts?.ready.then(cut);
+if (history.state?.y) scrollTo(0, history.state.y);
 '''
 
 
@@ -519,6 +622,8 @@ def overview(cfg):
 def look_every_day(conf, cfg):
     """Keeps the page current: every app once a day, and those a registry did not answer for once an hour. Nothing is installed."""
     tried = time.time()
+    with contextlib.suppress(Exception):
+        overview(cfg)  # reads the images now, so that the first visitor doesn't wait for it
     while True:
         time.sleep(600)
         try:
@@ -697,7 +802,7 @@ class Page:
             out += (f'<div class="note" role="status"><strong>{head}</strong><p class="small">{e(", ".join(names) + ". " if names else "")}'
                     f'Continues at {self.clock(self.until)}, after backup time.</p></div>')
         if self.done:
-            out += '<div class="note go" role="status" data-fade><strong>Saved</strong></div>'
+            out += '<div class="note go toast" role="status" data-fade>Saved</div>'
         return out
 
     def details(self, log):
@@ -743,19 +848,6 @@ class Page:
         color = '' if app['icon'] else f' c{sum(app["name"].encode()) % 6}'  # letters get a color that stays when the app is renamed
         return f'<div class="pic{color}" aria-hidden="true">{img}</div>'
 
-    @staticmethod
-    def ring(sizes):
-        """The numbers beside it as a ring, with a sign for the most important one. Dash lengths are in percent of the circle."""
-        at, arcs, total = 0, '', sum(n for _, n in sizes)
-        for kind, n in sizes:
-            size = 100 * n / total
-            gap = 0 if n == total else min(2, size / 2)
-            arcs += f'<circle class="r-{kind}" cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="{size - gap:.2f} 100" stroke-dashoffset="{-at:.2f}"/>'
-            at += size
-        kinds = [kind for kind, _ in sizes]
-        kind, sign = next(((k, s) for k, s in (('bad', '!'), ('warn', '↑'), ('up', '↑'), ('go', '✓')) if k in kinds), ('rest', ''))
-        return f'<div class="ring" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="43"/>{arcs}</svg><p class="c-{kind}">{sign}</p></div>'
-
     def what(self, h):
         text = h['text'].removeprefix(h['stack'] + ' ') if h['text'].count(' → ') < 2 else h['text']
         if h['result'] == 'undone':
@@ -791,15 +883,15 @@ class Page:
         sick = [a for a in apps if a['kind'] == 'bad' and a['word'] != 'Update failed']
         looked, coming = self.looked, next_run()
         coming = coming and (self.cfg.backup_until(coming) or coming)
-        # every app is in at least one line, and the ring has the same numbers
-        lines = {'updates': ('warn', 'update{s} available', [a for a in apps if a['updates'] and a not in failed]),
-                 'upgrades': ('up', 'upgrade{s} available', [a for a in apps if a['upgrades']]), 'problems': ('bad', 'problem{s}', sick + failed),
+        # every app is counted at least once; an app with both an update and an upgrade twice
+        lines = {'updates': ('warn', 'update{s}', [a for a in apps if a['updates'] and a not in failed]),
+                 'upgrades': ('up', 'upgrade{s}', [a for a in apps if a['upgrades']]), 'problems': ('bad', 'problem{s}', sick + failed),
                  'current': ('go', 'up to date', [a for a in apps if a['word'] == 'Up to date'])}
         rest = [a for a in apps if not any(a in found for _, _, found in lines.values())]
         for word in sorted({a['word'] for a in rest}):
-            lines[word.lower().replace(' ', '-')] = 'rest', word.lower(), [a for a in rest if a['word'] == word]
+            lines[word.lower().replace(' ', '-')] = '', word.lower(), [a for a in rest if a['word'] == word]
         lines = {k: v for k, v in lines.items() if v[2]}
-        times = ' · '.join(([f'Checked {self.when(looked, inside=True)}'] if looked else []) +
+        times = ''.join(f'<p class="small soft">{line}</p>' for line in ([f'Checked {self.when(looked, inside=True)}'] if looked else []) +
                            [f'<a href="/settings">{f"Auto-update {self.when(coming, inside=True)}" if coming else "Auto-updates off"}</a>'] +
                            ([f'Backup time until {self.clock(self.until)}'] if self.until else []) +
                            ([] if self.cfg.notify.get('alerts_file') else ['<a href="/settings">Notifications off</a>']))
@@ -807,27 +899,25 @@ class Page:
         if ready:
             buttons = (self.button('Update all', 'update-all', 'main') if len(ready) > 1 else
                        self.button(f'Update {ready[0]["title"]}', 'update', 'main', name=ready[0]['name']))
-        shown = lines[show][2] if show in lines else apps
+        groups = {a['name']: [k for k, (_, _, found) in lines.items() if a in found] for a in apps}
         cards = ''.join(
-            f'<li><div class="card app">{self.picture(a)}<div><strong><a href="/app/{q(a["name"])}">{e(a["title"])}</a></strong>'
-            f'<span class="small soft version">{e(a["version"])}</span></div>{self.badges(a)}</div></li>' for a in shown)
+            f'<li data-in="{" ".join(groups[a["name"]])}"{" hidden" if show in lines and show not in groups[a["name"]] else ""}><div class="card app">{self.picture(a)}<div><strong><a href="/app/{q(a["name"])}">{e(a["title"])}</a></strong>'
+            f'<span class="small soft version">{e(a["version"])}</span></div>{self.badges(a)}</div></li>' for a in apps)
         recent = self.history_rows(self.cfg.history(limit=5))
-        legend = ''.join(f'<li class="r-{kind}"><a href="/?show={k}#apps"{" aria-current=true" if k == show else ""}><b>{len(found)}</b>{text.format(s="s" * (len(found) != 1))}</a></li>'
-                         for k, (kind, text, found) in lines.items())
-        everything = '<a href="/#apps">Show all</a>' if show in lines else ''
-        why = '<p class="small soft">The registry limit was reached or it did not answer. Retries every hour.</p><br>' if show == 'not-checked' and looked else ''
+        filters = ''.join(f'<a role="button" class="pill {kind}" href="/?show={k}" data-show="{k}" aria-pressed="{str(k == show).lower()}">{len(found)} {text.format(s="s" * (len(found) != 1))}</a>'
+                          for k, (kind, text, found) in lines.items())
         check = self.button('Check for updates', 'look', '' if ready or looked else 'main')
-        top = (f'{self.ring([(kind, len(found)) for kind, _, found in lines.values()])}<ul class="legend">{legend}</ul>'
-               f'<div class="act"><div class="row">{buttons}{check}</div><p class="small soft">{times}</p></div>') if apps else (
+        top = (f'<div class="filters" role="group" aria-label="Show only">{filters}</div>'
+               f'<div class="act"><div class="row">{buttons}{check}</div><div>{times}</div></div>') if apps else (
             f'<div><strong>No apps found</strong><p>There is no compose file in the folders of {e(" or ".join(map(str, self.cfg.stacks_dirs)))}. '
             'Set stacks_dir in the settings file to the folder that holds one folder for each app.</p></div>')
         top = f'{self.notices()}<h1 class="hide">Dockback</h1><section class="card hero" aria-label="Summary">{top}</section>'
         if not apps:
             return 'Dockback', top
         return 'Dockback', (f'{top}'
-            f'<div class="bar" id="apps"><h2>Apps</h2>{everything}<input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
-            f'{why}<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>'
-            + ('' if show in lines or not recent else f'<h2>Recent activity</h2><div class="card"><ul class="list">{recent}</ul></div>'))
+            f'<div class="bar"><h2>Apps</h2><input id="find" type="search" placeholder="Search apps" aria-label="Search apps"></div>'
+            f'<ul class="apps">{cards}</ul><p id="none" class="soft" hidden>No matches</p>'
+            + ('' if not recent else f'<h2>Recent activity</h2><div class="card"><ul class="list">{recent}</ul></div>'))
 
     def app(self, name, wrong='', typed=None):
         """'typed' is what was filled in when it could not be saved."""
@@ -1385,7 +1475,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif name not in self.cfg.names():
             return self.message('Not found', 'This app does not exist.', 404)
         else:
-            back = f'/app/{q(name)}'
+            before = urllib.parse.urlsplit(self.headers.get('Referer', '')).path
+            back = '/' if what == 'update' and before == '/' else f'/app/{q(name)}'
             if what == 'save-app':
                 try:
                     return self.save_app(name, form)

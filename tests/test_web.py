@@ -323,22 +323,23 @@ class Web(Base):
         self.set_up_and_log_in()
 
         def shown(which):
-            return re.findall('<strong><a href="/app/([^"]+)"', self.ask('GET', '/?show=' + which).text.split('Recent activity')[0])
+            page = self.ask('GET', '/?show=' + which).text.split('Recent activity')[0]
+            return re.findall('<li data-in="[^"]*"><div.*?<strong><a href="/app/([^"]+)"', page)  # the others have "hidden"
 
         self.assertEqual(shown('updates'), ['documents', 'home'])
         self.assertEqual(shown('upgrades'), ['cloud'])
         self.assertEqual(shown('problems'), ['music'])
         self.assertEqual(len(shown('<nonsense>')), len(demo.APPS))
         home = self.ask('GET', '/').text
-        lines = re.findall(r'<a href="/\?show=([^#]+)#apps"><b>(\d+)</b>([^<]+)</a>', home)
-        self.assertEqual(lines, [('updates', '2', 'updates available'), ('upgrades', '1', 'upgrade available'), ('problems', '1', 'problem'),
-                                 ('current', '6', 'up to date'), ('paused', '1', 'paused')])
-        self.assertEqual(sum(int(n) for _, n, _ in lines), len(demo.APPS), 'every app is accounted for')
-        self.assertEqual(home.count('stroke-dasharray'), len(lines), 'and the ring shows the same')
+        badges = re.findall(r'data-show="([^"]+)" aria-pressed="false">(\d+) ([^<]+)</a>', home)
+        self.assertEqual(badges, [('updates', '2', 'updates'), ('upgrades', '1', 'upgrade'), ('problems', '1', 'problem'),
+                                  ('current', '6', 'up to date'), ('paused', '1', 'paused')])
+        self.assertEqual(sum(int(n) for _, n, _ in badges), len(demo.APPS), 'every app is accounted for')
+        self.assertIn('data-show="paused" aria-pressed="true">', self.ask('GET', '/?show=paused').text)
         self.assertEqual(shown('paused'), ['wiki'])
         self.cfg.new_file.write_text(json.dumps({'time': 1, 'unknown': ['feeds', 'notes']}))
         self.assertEqual(shown('not-checked'), ['feeds', 'notes'])
-        self.assertIn('Retries every hour', self.ask('GET', '/?show=not-checked').text)
+        self.assertIn('Retries every hour', self.ask('GET', '/').text)
 
     def test_containers_that_cannot_be_managed_are_listed_with_the_reason(self):
         self.set_up_and_log_in()
@@ -482,7 +483,7 @@ class Web(Base):
         o = web.core.Config(self.conf).stack('home').opts
         self.assertEqual((o['title'], o['link'], o['timeout'], o['exclude']), ('My <b>Home', 'https://h.example.com', 180, ['config/cache', 'logs']))
         page = self.ask('GET', '/app/home?saved').text
-        self.assertIn('data-fade><strong>Saved', page)
+        self.assertIn('data-fade>Saved', page)
         self.assertIn('My &lt;b&gt;Home', page)
         for wrong in ({'link': 'javascript:alert(1)'}, {'icon': 'data:x'}, {'exclude': '../x'}, {'picture': 'eHg='}, {'name': 'nope'}):
             self.assertIn(self.save('save-app', **good | wrong).status, (400, 404), wrong)

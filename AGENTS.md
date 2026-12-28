@@ -26,6 +26,7 @@ what `dockback` knows and starts `dockback` commands. Each is one Python file. `
 ```sh
 git config core.hooksPath .claude/git-hooks   # once in every clone
 make check                                    # ruff and the tests that need no Docker
+python3 -m unittest tests.test_browser        # what the page does without reloading, needs Playwright
 python3 tests/demo.py                         # the web page with made-up apps
 sudo make test                                # real updates of throwaway apps, about a minute
 sudo make test-apart                          # the same in a separate Docker: use this on a machine whose containers are watched

@@ -75,7 +75,7 @@ stay, and the web page restarts by itself. **Remove** it with `sudo sh install.s
 
 ## The web page
 
-It shows every app with its version. Small badges say how many of its containers have an update or a major upgrade. On
+It shows every app with its version. The badges on top count them: press one to see only those apps, and again to see all. Small badges say how many of its containers have an update or a major upgrade. On
 the page of an app they are beside each container. Point at a badge, tap it or reach it with the keyboard to read what is new.
 You can install updates, approve upgrades, roll back to a restore point, and pause an app. The settings hold the schedule,
 backup time, restore points, Discord, and each app's name, address and icon. It also checks for updates once a day. The page is optional:
