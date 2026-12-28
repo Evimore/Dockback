@@ -10,7 +10,7 @@ min_free_gb = 10                      # never fill the disk further than this
 updates_file = "/etc/dockback/updates-webhook"   # what was updated
 alerts_file = "/etc/dockback/alerts-webhook"     # what failed
 mention = ""                                     # your Discord user ID: pings you for major upgrades, and for apps
-                                                 # that could not be checked for a week, even in a muted channel
+                                                 # not checked for a week. Set the channel to "Only @mentions"
 avatar = ""                                      # address of a picture for the messages
 
 # The web page (dockback-web). It can change every app, so read "The web page" in the README first.

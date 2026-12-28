@@ -730,7 +730,7 @@ def split(e):
 def send(cfg, kind, *embeds, mention=False):
     """Post to a Discord webhook. The address is read from a file, so it is not in the settings.
 
-    'mention' pings the person from the settings, also in a muted channel. Returns whether it arrived."""
+    'mention' pings the person from the settings. The channel must allow mentions: a mute blocks them. Returns whether it arrived."""
     f = cfg.notify.get(kind + '_file')
     if not f:
         return False

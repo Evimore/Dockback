@@ -55,7 +55,7 @@ sudo systemctl enable --now dockback.timer
 
 It runs on Sundays at 05:00. Change that with `sudo systemctl edit dockback.timer`.
 For messages on Discord, fill in `[notify]` and see how they look with `sudo dockback test-message`:
-failures go to one channel, and routine results to another that you can mute. Turn off any other
+failures go to one channel, and routine results to another that you can set to "Only @mentions". Turn off any other
 automatic updater first, so that they don't work against each other.
 
 ## The web page
