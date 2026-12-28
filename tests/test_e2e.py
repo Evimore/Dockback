@@ -210,7 +210,7 @@ class Good(Case):
 
 class FullDisk(Case):
     def saved_images(self):
-        return [x for x in sh('docker', 'images', '--format', '{{.Repository}}:{{.Tag}}').splitlines() if self.id in x]
+        return sorted(x for x in sh('docker', 'images', '--format', '{{.Repository}}:{{.Tag}}').splitlines() if self.id in x)
 
     def test_an_update_checks_the_space_before_and_after_the_download(self):
         self.publish(1)
