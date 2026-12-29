@@ -76,9 +76,7 @@ jobs:
             echo "An upgrade keeps your settings and restore points."
             echo
             echo '```sh'
-            echo "curl -fsSLO $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/dockback-$VERSION.tar.gz"
-            echo "tar -xzf dockback-$VERSION.tar.gz"
-            echo "sudo sh dockback-$VERSION/install.sh"
+            echo "curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh"
             echo '```'
             if [[ -n $LAST ]]; then
               echo

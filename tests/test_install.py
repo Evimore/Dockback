@@ -1,6 +1,7 @@
 """Installing and upgrading, into a temporary folder: python3 -m unittest tests.test_install"""
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -33,9 +34,52 @@ class Install(unittest.TestCase):
         self.assertEqual(p.returncode, code, p.stdout + p.stderr)
         return p.stdout + p.stderr
 
+    def release(self):
+        """A folder like a release's downloads."""
+        shutil.copytree(ROOT, self.tmp / 'source', ignore=shutil.ignore_patterns('.*', 'build', 'tests', '__pycache__'))
+        subprocess.run(['make', '-s', 'dist', 'VERSION=0.0.1'], cwd=self.tmp / 'source', check=True, stdout=subprocess.DEVNULL)
+        return self.tmp / 'source' / 'build'
+
+    def piped(self, script, release, *args):
+        """As "curl ... | sh" runs it, in a folder that also has a "dockback"."""
+        env = os.environ | {'DESTDIR': str(self.dest), 'DOCKBACK_RELEASE': f'file://{release}', 'PATH': f'{self.tmp}/bin:' + os.environ['PATH'],
+                            'TMPDIR': str(self.tmp / 'bin')}
+        p = subprocess.run(['sh', '-s', '--', *args], input=script, capture_output=True, text=True, env=env, cwd=ROOT)
+        self.assertEqual(sorted(f.name for f in (self.tmp / 'bin').iterdir()), ['docker'], 'the download is cleaned up')
+        return p.returncode, p.stdout + p.stderr
+
+    def test_one_command_downloads_installs_upgrades_and_removes(self):
+        script, release = (ROOT / 'install.sh').read_text(), self.release()
+        code, out = self.piped(script, release)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Installed dockback 0.0.1', out)
+        self.assertEqual(tomllib.loads(self.conf.read_text())['stacks_dir'][0], f'{self.tmp}/apps')
+        self.assertIn('Upgraded to dockback 0.0.1', self.piped(script, release)[1])
+        self.assertIn('Dockback is removed', self.piped(script, release, '--uninstall')[1])
+        self.assertFalse((self.dest / 'usr/local/sbin/dockback').exists())
+
+    def test_a_damaged_download_is_not_installed(self):
+        script, release = (ROOT / 'install.sh').read_text(), self.release()
+        with (release / 'dockback-0.0.1.tar.gz').open('ab') as f:
+            f.write(b'x')
+        code, out = self.piped(script, release)
+        self.assertEqual(code, 1)
+        self.assertIn('does not match its checksum', out)
+        code, out = self.piped(script, self.tmp / 'nothing')
+        self.assertEqual(code, 1)
+        self.assertIn('could not download', out)
+        self.assertFalse(self.dest.exists())
+
+    def test_half_a_script_does_nothing(self):
+        script, release = (ROOT / 'install.sh').read_text(), self.release()
+        end = len(script.rstrip())
+        for cut in [*range(0, end, 97), *range(end - 200, end)]:
+            self.piped(script[:cut], release)
+            self.assertFalse(self.dest.exists(), f'cut after {cut} of {end} characters')
+
     def test_the_first_install_finds_the_folders_of_the_running_apps(self):
         out = self.install()
-        self.assertIn('sudo dockback-web setup-link', out)
+        self.assertIn('Your apps are in', out)
         settings = tomllib.loads(self.conf.read_text())
         self.assertEqual(settings['stacks_dir'], [f'{self.tmp}/apps', f'{self.tmp}/other apps'], 'most used first, and only folders that exist')
         self.assertEqual(self.conf.stat().st_mode & 0o077, 0)
