@@ -1091,6 +1091,11 @@ def field(name, value, inline=False):
     return {'name': name[:256], 'value': value[:1024] or '-', 'inline': inline}
 
 
+def why_field(text):
+    """Why something failed, often in the words of another program. Masked before it is cut, so that no half of a secret is left."""
+    return field('Reason', mask(text[:20000]))
+
+
 def embed(title, color, fields=(), text='', say='', url=''):
     """A colored box. 'say' is a sentence above it: phones show only that in a notification, never the box."""
     return {'title': title[:256], 'color': color, 'description': text[:2000], 'fields': list(fields), 'say': say[:1500],
@@ -1113,7 +1118,7 @@ def app_embed(st, say, color, *fields):
 
 def undone_embed(st, reason):
     return app_embed(st, f'❌ Update failed: {st.title}. Rolled back and running.', RED,
-                     field('Version', versions(st)), field('Reason', reason))
+                     field('Version', versions(st)), why_field(reason))
 
 
 def updated_embed(fields):
@@ -1431,7 +1436,7 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
             title = st.title if st else name
             say = (f'🚨 Needs attention: {title}. It may be down, and updates are on hold.' if stuck else
                    f'❌ Update failed: {title}. Nothing changed.')
-            alerts.append(app_embed(st, say, RED, field('Reason', text)) if st else embed(title, RED, [field('Reason', text)], say=say))
+            alerts.append(app_embed(st, say, RED, why_field(text)) if st else embed(title, RED, [why_field(text)], say=say))
         elif result == 'skipped' and not quiet:
             skipped.append(app_field(st, text))
         if stuck:
@@ -1570,7 +1575,7 @@ def main(argv):
                     with contextlib.suppress(Problem):
                         name = cfg.stack(name).title
                     cfg.record(read_json(cfg.journal, {}).get('stack', ''), 'error', f'Rollback failed: {e}', '\n'.join(LINES))
-                    send(cfg, 'alerts', embed(name, RED, [field('Reason', str(e))],
+                    send(cfg, 'alerts', embed(name, RED, [why_field(str(e))],
                                                say=f'🚨 Needs attention: {name}. It may be down, and updates are on hold.'))
                     raise
             else:

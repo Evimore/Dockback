@@ -27,6 +27,12 @@ class Messages(unittest.TestCase):
         self.assertEqual(len(dockback.field('Reason', 'x' * 5000)['value']), 1024)
         self.assertEqual(dockback.field('Reason', '')['value'], '-')
 
+    def test_reasons_hold_no_secrets(self):
+        st = type('App', (), {'title': 'Some App', 'opts': {'link': ''}, 'changes': [], 'name_of': str})()
+        for secret in 'postgres://app:hunter2secret@db/app', 'DB_PASSWORD=hunter2secret':
+            for text in f'docker failed: {secret}', 'x' * 1010 + ' ' + secret:
+                self.assertNotIn('hunter', json.dumps(dockback.undone_embed(st, text)))
+
     def test_examples_use_titles_and_links_and_say_test(self):
         got = []
 
