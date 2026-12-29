@@ -1,5 +1,4 @@
 #!/bin/sh
-# Removes AI attribution from commit messages and refuses commits made as Claude; see
-# attribution.sh. Switch it on in a clone with:
+# Removes attribution lines of coding tools from commit messages, see attribution.sh. Switch it on in a clone with:
 # git config core.hooksPath .claude/git-hooks
 exec "$(dirname "$0")/attribution.sh" strip "$1"

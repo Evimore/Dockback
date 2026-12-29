@@ -1,6 +1,6 @@
 name: Commit messages
 
-# Commits, branch names and pull request text follow AGENTS.md, "Pull requests". Runs again when a
+# Commits, branch names and pull request text follow CONTRIBUTING.md. Runs again when a
 # description is edited, which the CI workflow doesn't.
 on:
   push:

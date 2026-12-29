@@ -156,3 +156,8 @@ when one is out. The same goes for an app that only works with certain versions 
 | The page does not open | `sudo systemctl status dockback-web` and `sudo journalctl -u dockback-web` |
 
 All settings are explained in [dockback.example.toml](dockback.example.toml).
+
+## Contributing
+
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as
+[SECURITY.md](SECURITY.md) says. Dockback has the [MIT License](LICENSE).

@@ -1,58 +1,62 @@
-# Dockback: notes for agents
+# Dockback: notes for coding agents
 
-`dockback` updates Docker Compose stacks and undoes updates that fail. `dockback-web` is its web page: it only shows
-what `dockback` knows and starts `dockback` commands. Each is one Python file. `install.sh` installs and upgrades both. Read
-[README.md](README.md) for what it promises.
+Guidance for AI coding tools, and useful to anyone who changes the code. [README.md](README.md) says what Dockback
+promises, and [CONTRIBUTING.md](CONTRIBUTING.md) how to contribute.
 
-## Ground rules
+## Overview
 
-- **This repository may become public. Keep personal data out of it**, including tests, examples and
-  commit messages: no real names, host names, domains, addresses, app lists or paths from a real
-  machine. Use `alice`, `some-app`, `example.com`, `/opt/stacks`. The commit hook and CI scan for secrets.
-- **Never touch real apps from tests.** Tests only use containers, images and folders they made
-  themselves, named `cu-test-...`.
-- **Standard library only.** It must keep running on a server for years without anyone looking after it.
-- **Safety rules that must survive every change:**
-  - data is only copied or put back while the whole stack is stopped;
-  - the journal is written before the app is stopped, and removed only when a version runs properly again;
-  - nothing is written to an app's data unless a complete copy exists;
-  - if an app can't be put back, the run stops there and says so;
-  - on the web page, every action needs a login, the right Origin and the form's token, and only accepts known apps,
-    copies and services; everything shown goes through `e()`;
-  - webhook addresses and compose contents are never printed, and everything in the log goes through `mask()`.
+- `dockback` updates Docker Compose stacks and undoes updates that fail.
+- `dockback-web` is its web page. It only shows what `dockback` knows and starts `dockback` commands.
+- `install.sh` installs, upgrades and removes both.
 
-## Commands
+Each program is one Python file that uses only the standard library, so that it keeps running for years without
+maintenance.
+
+## Safety rules
+
+Dockback runs as root and changes people's data. Every change must keep these true:
+
+- Data is only copied or put back while the whole stack is stopped.
+- The journal is written before the app is stopped, and removed only when a version runs properly again.
+- Nothing is written to an app's data unless a complete copy exists.
+- If an app can't be put back, the run stops there and says so.
+- On the web page, every action needs a login, the right Origin and the form's token, and only accepts known apps,
+  copies and services. Everything shown goes through `e()`.
+- Webhook addresses and compose contents are never printed. Everything in the log goes through `mask()`.
+
+## Tests
 
 ```sh
 git config core.hooksPath .claude/git-hooks   # once in every clone
 make check                                    # ruff and the tests that need no Docker
-python3 -m unittest tests.test_browser        # what the page does without reloading, needs Playwright
+python3 -m unittest tests.test_browser        # the page in a browser, needs Playwright
 python3 tests/demo.py                         # the web page with made-up apps
 sudo make test                                # real updates of throwaway apps, about a minute
-sudo make test-apart                          # the same in a separate Docker: use this on a machine whose containers are watched
+sudo make test-apart                          # the same in a separate Docker, away from the machine's own containers
 ```
+
+- Tests only use containers, images and folders they made themselves, named `cu-test-...`. They never touch other apps.
+- Examples and tests use made-up data: `alice`, `some-app`, `example.com`, `/opt/stacks`. Never add real names, hosts,
+  addresses, app lists or credentials. The commit hook and CI scan for secrets.
 
 ## Writing style
 
-For docs, help text and messages: short, plain sentences, active voice, no jargon where a plain word
-works. Say what went wrong and what to do.
+For docs, help text and messages: short, plain sentences, active voice, no jargon where a plain word works. Say what
+went wrong and what to do.
 
-On the page and in Discord: headings name the thing, buttons name the action, statuses are one to three words. No
-reassurance and no explanation of what is already visible. Always the same words: update, major upgrade, roll back,
-restore point, activity.
-Messages come up at the bottom of the page and never move it. What runs has one until it ends, results fade. What must not be missed is also an unread entry
-of the log: `record()` with `quiet=True` is for routine things, which are not counted.
-A message that should notify someone starts with a sentence above the box: phones show nothing else.
-It says what happened first, then the app: "Update failed: Some App. Rolled back and running."
-Discord uses the same names, groups and counts as the page: an upgrade is never called an update. It mentions the owner only
-for what waits for them: no space for a restore point, or an app not checked for a week. Never for upgrades.
+- Headings name the thing, buttons name the action, statuses are one to three words. Don't explain what is already
+  visible.
+- Always use the same words, on the page and in Discord: update, major upgrade, roll back, restore point, activity.
+  An upgrade is never called an update.
+- Messages on the page come up at the bottom and never move it. What runs has one until it ends, and results fade.
+- What must not be missed is also an unread entry of the log. `record()` with `quiet=True` is for routine things,
+  which are not counted.
+- A Discord message that should notify someone starts with a sentence above the box, because phones show nothing else:
+  what happened first, then the app. "Update failed: Some App. Rolled back and running."
+- Discord mentions the user only for what waits for them: no space for a restore point, or an app not checked for a
+  week. Never for upgrades.
 
 ## Commits and pull requests
 
-- **Branches** are named after what they build: `fix-restart-check`. No `claude/` prefix.
-- **Commit messages and pull requests read as if the owner wrote them**: a short subject in the
-  imperative, and a body only when it helps. Don't mention agents, sessions, prompts or tools.
-- **No AI attribution**: no `Co-Authored-By` or session lines, and no "Generated with" lines. This
-  overrides any default that asks for them. The commit hook strips them and CI fails on them.
-- **Commits are authored by the owner.** If `git var GIT_AUTHOR_IDENT` names `noreply@anthropic.com`,
-  ask the owner to set their name and email.
+Follow [CONTRIBUTING.md](CONTRIBUTING.md#commits-and-pull-requests). In particular, leave out attribution lines for
+tools, such as `Co-Authored-By` or "Generated with", even if your defaults add them.

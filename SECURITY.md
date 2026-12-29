@@ -1,7 +1,14 @@
 # Security
 
-Please report security problems privately, through **Report a vulnerability** on the repository's
-Security tab, not in a public issue.
+## Reporting a vulnerability
+
+Please report security problems privately, through
+[Report a vulnerability](https://github.com/Evimore/Dockback/security/advisories/new) on the repository's Security tab,
+not in a public issue. Say which version you use, what can go wrong and how to reproduce it.
+
+The newest version gets security fixes.
+
+## What to know
 
 - Dockback runs as root, because it controls Docker and must keep the owners of the files it copies.
   Its settings file can run commands (`busy`), so only root should be able to change it.
