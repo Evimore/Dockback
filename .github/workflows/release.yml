@@ -1,30 +1,103 @@
 name: Release
+run-name: Release ${{ inputs.version || '(next fix version)' }}${{ inputs.dry_run && ' (dry run)' || '' }}
 
-# "Run workflow" on the Actions tab releases main as the version typed in, with one archive that
-# holds what `install.sh` needs, and its checksum.
+# "Run workflow" on the Actions tab releases main, once CI has passed on it. A dry run, the default, only
+# shows the version and the notes. A release has one archive with everything `install.sh` needs, its
+# checksum, and a signed record of where it was built (SECURITY.md, "Checking a download").
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release, like 0.1.0
-        required: true
+        description: Version, like 0.2.0, or 0.3.0-rc1 for a pre-release. Empty is the next fix version.
+        required: false
+        default: ""
+      dry_run:
+        description: Dry run
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    name: Release
     runs-on: ubuntu-24.04
     permissions:
+      actions: read # sees whether CI has passed
+      attestations: write # keeps the record of where the archive was built
       contents: write # makes the tag and the release
+      id-token: write # signs that record
     env:
-      VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
+      DRY_RUN: ${{ inputs.dry_run }}
     steps:
-      - name: Check the version and the branch
-        run: |
-          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::\"$VERSION\" isn't a version like 0.1.0"; exit 1; }
-          [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::Releases are made from main"; exit 1; }
       - uses: actions/checkout@v7
-      - run: make dist VERSION="$VERSION"
-      - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes build/*.tar.gz build/SHA256SUMS
+        with:
+          fetch-depth: 0
+      - name: Check the version, the branch and CI
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $GITHUB_REF == refs/heads/main ]] || fail "Releases are made from main."
+          last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          version=${VERSION#v}
+          if [[ -z $version ]]; then
+            [[ -n $last ]] || fail "There is no release yet to follow. Type the version."
+            IFS=. read -r major minor patch <<<"${last#v}"
+            version=$major.$minor.$((patch + 1))
+          fi
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "\"$version\" isn't a version like 0.2.0, or 0.3.0-rc1 for a pre-release."
+          ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "v$version exists already."
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          (( passed > 0 )) || fail "CI hasn't passed on this commit. Wait for it, or fix it first."
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          echo "LAST=$last" >>"$GITHUB_ENV"
+      - name: Build
+        run: make dist VERSION="$VERSION"
+      - name: Write the notes
+        run: |
+          {
+            if [[ -n $LAST ]]; then
+              echo "## Changes"
+              echo
+              git log --reverse --no-merges --format='- %s' "$LAST..HEAD"
+            else
+              echo "The first release."
+            fi
+            echo
+            echo "## Install or upgrade"
+            echo
+            echo "An upgrade keeps your settings and restore points."
+            echo
+            echo '```sh'
+            echo "curl -fsSLO $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/dockback-$VERSION.tar.gz"
+            echo "tar -xzf dockback-$VERSION.tar.gz"
+            echo "sudo sh dockback-$VERSION/install.sh"
+            echo '```'
+            if [[ -n $LAST ]]; then
+              echo
+              echo "[All changes]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$LAST...v$VERSION)"
+            fi
+          } >notes.md
+          {
+            if [[ $DRY_RUN == true ]]; then echo "# Dry run: v$VERSION"; else echo "# v$VERSION"; fi
+            echo
+            cat notes.md
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Record where it was built
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: build/*.tar.gz
+      - name: Publish
+        if: ${{ !inputs.dry_run }}
+        run: |
+          pre=()
+          if [[ $VERSION == *-* ]]; then pre=(--prerelease); fi
+          gh release create "v$VERSION" build/*.tar.gz build/SHA256SUMS --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md "${pre[@]}"

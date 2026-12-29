@@ -2,6 +2,11 @@
 
 # Dockback
 
+[![CI](https://github.com/Evimore/Dockback/actions/workflows/ci.yml/badge.svg)](https://github.com/Evimore/Dockback/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Evimore/Dockback/actions/workflows/codeql.yml/badge.svg)](https://github.com/Evimore/Dockback/actions/workflows/codeql.yml)
+[![Latest release](https://img.shields.io/github/v/release/Evimore/Dockback?sort=semver)](https://github.com/Evimore/Dockback/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Updates your Docker Compose apps, and rolls back the version **and the data** when an update fails.
 
 Most updaters can only roll back the image. That's not enough for apps that upgrade their

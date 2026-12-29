@@ -30,3 +30,9 @@ python3 tests/demo.py                         # the web page with made-up apps
 - Name branches after what they build (`fix-restart-check`), not after the tool that made them.
 - You can use AI tools, but you are the author: review and test what you submit. Leave out their attribution lines, such as
   `Co-Authored-By` or "Generated with". The commit hook removes them, and CI checks for them.
+
+## Releases
+
+"Run workflow" of the [Release](https://github.com/Evimore/Dockback/actions/workflows/release.yml) workflow releases `main`,
+once CI has passed on it. A dry run, the default, only shows the version and the notes. The notes list the commit subjects since
+the last release, so write them for the people who use Dockback.
