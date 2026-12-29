@@ -1,8 +1,7 @@
 name: CodeQL
 
-# Static security analysis. Code scanning is free on PUBLIC repos; on private
-# repos it needs GitHub Advanced Security, so the job is guarded to skip while
-# the repo is private. It activates automatically once you make the repo public.
+# Static security analysis of the code and the workflows. Code scanning is free on public repositories
+# only, so private copies skip it.
 
 on:
   push:
@@ -11,6 +10,7 @@ on:
     branches: [main]
   schedule:
     - cron: "20 3 * * 1"
+  workflow_dispatch:
 
 jobs:
   analyze:
