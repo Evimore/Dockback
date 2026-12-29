@@ -100,8 +100,10 @@ class Case(unittest.TestCase):
         sh('docker', 'build', '-q', '-t', ref, ctx)
         sh('docker', 'push', '-q', ref)
         if old:
+            new = sh('docker', 'image', 'inspect', '-f', '{{.Id}}', ref)
             sh('docker', 'tag', ref + '-old', ref)
             sh('docker', 'rmi', ref + '-old')
+            sh('docker', 'rmi', new, check=False)  # some versions of Docker keep it without a name; it is only in the registry now
 
     base = 'busybox:stable'
 
@@ -212,12 +214,17 @@ class FullDisk(Case):
     def saved_images(self):
         return sorted(x for x in sh('docker', 'images', '--format', '{{.Repository}}:{{.Tag}}').splitlines() if self.id in x)
 
+    def digests(self):
+        """Of every image here, also of those without a name."""
+        return sh('docker', 'images', '-a', '--digests', '--format', '{{.Digest}}').splitlines()
+
     def test_an_update_checks_the_space_before_and_after_the_download(self):
         self.publish(1)
         self.start(self.simple())
         self.publish(2)
         tool, before, saved = demo.load('dockback'), self.state(), self.saved_images()
         newest = sh('docker', 'buildx', 'imagetools', 'inspect', f'{self.image}:latest', '--format', '{{.Manifest.Digest}}')
+        self.assertNotIn(newest, self.digests())
         real, room, pulls = shutil.disk_usage, [], []
         self.addCleanup(setattr, shutil, 'disk_usage', real)
         shutil.disk_usage = lambda p: real(p)._replace(free=room.pop(0))
@@ -230,7 +237,7 @@ class FullDisk(Case):
             stack = tool.Config(self.conf).stack(self.id)
             self.assertEqual(stack.update(), ('skipped', tool.NO_SPACE))
             self.assertEqual((bool(pulls), room, self.saved_images(), self.copies()), (downloads, [], saved, []))
-            self.assertNotIn(newest, sh('docker', 'images', '--digests', '--format', '{{.Digest}}'))
+            self.assertNotIn(newest, self.digests())
             self.assertEqual(self.state()['State']['StartedAt'], before['State']['StartedAt'])
 
     def test_a_rollback_checks_the_space_before_anything_stops(self):
