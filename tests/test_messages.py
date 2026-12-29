@@ -20,14 +20,14 @@ TOKEN = '123456789:' + 'made-up_' * 5
 
 
 class Messages(unittest.TestCase):
-    def receiver(self, status=204):
-        """A stand-in for Discord and Telegram: what is sent to it, and its address."""
+    def receiver(self, status=204, old=False):
+        """A stand-in for Discord and Telegram: what is sent to it, and its address. An 'old' one does not know formatted messages."""
         got = []
 
         class Hook(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 got.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
-                self.send_response(status)
+                self.send_response(404 if old and self.path.endswith('/sendRichMessage') else status)
                 self.end_headers()
 
             def log_message(self, *a):
@@ -69,10 +69,10 @@ link = "https://some-app.example.com"
         self.assertEqual(dockback.field('Reason', '')['value'], '-')
 
     def test_reasons_hold_no_secrets(self):
-        st = type('App', (), {'title': 'Some App', 'opts': {'link': ''}, 'changes': [], 'name_of': str})()
+        st = type('App', (), {'name': 'some-app', 'title': 'Some App', 'opts': {'link': ''}, 'changes': [], 'name_of': str})()
         for secret in 'postgres://app:hunter2secret@db/app', 'DB_PASSWORD=hunter2secret':
             for text in f'docker failed: {secret}', 'x' * 1010 + ' ' + secret:
-                self.assertNotIn('hunter', json.dumps(dockback.undone_embed(st, text)))
+                self.assertNotIn('hunter', json.dumps(dockback.undone_embed(st, dockback.why_field(text))))
 
     def test_examples_use_titles_and_links_and_say_test(self):
         got, address = self.receiver()
@@ -89,7 +89,8 @@ mention = "123456789012345678"''')
         for _, body in got:
             self.assertEqual(body['avatar_url'], 'https://example.com/icon.png')
             self.assertIn('TEST', body['content'] or body['embeds'][0]['title'])
-            self.assertNotIn('say', body['embeds'][0])
+            self.assertLessEqual(set(body['embeds'][0]), {'title', 'description', 'color', 'fields', 'url', 'timestamp'}, 'nothing meant for Telegram')
+            self.assertEqual({k for f in body['embeds'][0].get('fields', []) for k in f}, {'name', 'value', 'inline'} if body['embeds'][0].get('fields') else set())
         self.assertEqual([b['content'] for _, b in got], [
             '', '', '<@123456789012345678> 🧪 TEST: ⚠️ Not checked for a week: Some App',
             '🧪 TEST: ❌ Update failed: Some App. Rolled back and running.'], 'phones only show this in a notification')
@@ -98,24 +99,64 @@ mention = "123456789012345678"''')
         self.assertIn('https://some-app.example.com', got[0][1]['embeds'][0]['fields'][0]['value'])
         self.assertEqual(got[3][1]['embeds'][0]['color'], dockback.RED)
 
-    def test_telegram_gets_the_same_messages_and_only_what_matters_has_a_sound(self):
-        got, _ = self.receiver()
+    def examples_on_telegram(self, more='', **receiver):
+        got, _ = self.receiver(**receiver)
         with tempfile.TemporaryDirectory() as d:
             tmp = pathlib.Path(d)
             (tmp / 'tokens.env').write_text(f'OTHER=1\nSOME_BOT="{TOKEN}"\n')
-            conf = self.config(tmp, f'telegram_chat = -100123\ntelegram_token_file = "{tmp}/tokens.env"\ntelegram_token_name = "SOME_BOT"')
+            conf = self.config(tmp, f'telegram_chat = -100123\ntelegram_token_file = "{tmp}/tokens.env"\ntelegram_token_name = "SOME_BOT"\n{more}')
             self.assertEqual(dockback.main(['--config', conf, 'test-message']), 0)
-        self.assertEqual({p for p, _ in got}, {f'/bot{TOKEN}/sendMessage'})
+        self.assertEqual({b['chat_id'] for _, b in got}, {'-100123'})
+        return got
+
+    def test_telegram_gets_a_heading_a_quote_and_a_button_and_only_what_matters_has_a_sound(self):
+        got = self.examples_on_telegram('[web]\nurl = "https://dockback.example.com"')
+        self.assertEqual({p for p, _ in got}, {f'/bot{TOKEN}/sendRichMessage'})
         self.assertEqual([b['disable_notification'] for _, b in got], [True, True, False, False])
-        self.assertEqual({(b['chat_id'], b['parse_mode'], b['link_preview_options']['is_disabled']) for _, b in got}, {('-100123', 'HTML', True)})
-        self.assertEqual(got[0][1]['text'], '<b>🧪 TEST: ✅ 1 updated ✅</b>\n<b>Example only. Nothing changed.</b>\n\n'
-                                            '<b>Some App</b>\n<code>1.2.3</code> → <code>1.3.0</code>\nhttps://some-app.example.com')
-        self.assertTrue(got[3][1]['text'].startswith('🧪 TEST: ❌ Update failed: Some App. Rolled back and running.\n'
-                                                     '<a href="https://some-app.example.com"><b>Some App</b></a>\n'), got[3][1]['text'])
+        example = '<blockquote><b>Example only. Nothing changed.</b><br>'
+        self.assertEqual([b['rich_message']['html'] for _, b in got], [
+            f'<h3>🔵 TEST: Updated: Some App</h3>{example}<b>Version:</b> 1.2.3 → 1.3.0</blockquote>',
+            f'<h3>🔵 TEST: No new updates</h3>{example}<b>Upgrade for Some App (app):</b> 1 → 2</blockquote>',
+            f'<h3>🟡 TEST: Not checked for a week: Some App</h3>{example}<b>Reason:</b> Registry limit reached or no answer</blockquote>',
+            f'<h3>🔴 TEST: Update failed: Some App</h3>{example}<b>Now:</b> Rolled back and running<br><b>Version:</b> 1.2.3 → 1.3.0<br>'
+            '<b>Reason:</b> app is unhealthy</blockquote>'])
+        self.assertEqual([b['reply_markup']['inline_keyboard'] for _, b in got[2:]], [
+            [[{'text': 'Open Dockback', 'url': 'https://dockback.example.com'}]], [[{'text': 'Open Dockback', 'url': 'https://dockback.example.com/app/some-app'}]]])
+
+    def test_telegram_has_no_button_for_an_address_that_only_works_at_home(self):
+        for _, body in self.examples_on_telegram('[web]\nurl = "http://localhost:8099"') + self.examples_on_telegram():
+            self.assertNotIn('reply_markup', body)
+
+    def test_telegram_gets_text_when_it_does_not_take_the_formatted_message(self):
+        got = self.examples_on_telegram(old=True)
+        self.assertEqual([p.split('/')[-1] for p, _ in got], ['sendRichMessage', 'sendMessage'] * 4)
+        got = [b for _, b in got[1::2]]
+        self.assertEqual([b['disable_notification'] for b in got], [True, True, False, False])
+        self.assertEqual({(b['parse_mode'], b['link_preview_options']['is_disabled']) for b in got}, {('HTML', True)})
+        self.assertEqual(got[0]['text'], '<b>🧪 TEST: ✅ 1 updated ✅</b>\n<b>Example only. Nothing changed.</b>\n\n'
+                                         '<b>Some App</b>\n<code>1.2.3</code> → <code>1.3.0</code>\nhttps://some-app.example.com')
+        self.assertTrue(got[3]['text'].startswith('🧪 TEST: ❌ Update failed: Some App. Rolled back and running.\n'
+                                                  '<a href="https://some-app.example.com"><b>Some App</b></a>\n'), got[3]['text'])
+
+    def test_several_apps_and_services_on_telegram(self):
+        apps = [dockback.field(n, 'x', text=text, link=link) for n, text, link in (
+            ('A & B', '`1` → `2`', 'https://a.example.com/?x=1&y="2"'), ('C', 'web: `1` → `2`\ndb: `3` → `4`', ''))]
+        body, = dockback.telegram_rich(dockback.updated_embed(apps), '')
+        self.assertEqual(body['rich_message']['html'], '<h3>🔵 2 apps updated</h3><blockquote><b><a href="https://a.example.com/?x=1&amp;y=&quot;2&quot;">'
+                                                       'A &amp; B</a>:</b> 1 → 2<br><b>C:</b><br>web: 1 → 2<br>db: 3 → 4</blockquote>')
+        attention = dockback.attention_embed(None, 'C', 'why')
+        self.assertEqual(attention['say'], '🚨 Needs attention: C. It may be down, and updates are on hold.')
+        link = dockback.embed('', dockback.ORANGE, [dockback.field('Link', 'https://x.example.com/setup?code=1')], head='Set', button=('Set password', 'https://x.example.com/setup?code=1'))
+        body, = dockback.telegram_rich(link, '')
+        self.assertEqual((body['rich_message']['html'], body['reply_markup']['inline_keyboard'][0][0]['text']), ('<h3>🟡 Set</h3>', 'Set password'))
 
     def test_long_and_odd_text_fits_in_telegram(self):
         fields = [dockback.field(f'app {i}', '<b> & `a**b**` ' + 'x' * 2000) for i in range(9)]
         texts = list(dockback.telegram_texts(dockback.embed('T' * 300, 1, fields, 'd' * 3000, 's' * 3000)))
+        big = list(dockback.telegram_rich(dockback.updated_embed(fields * 9), ''))
+        self.assertGreater(len(big), 1)
+        for body in big:
+            self.assertLess(len(html.unescape(re.sub('<[^>]+>', '', body['rich_message']['html']))), 32768)
         for text in texts:
             self.assertIsNone(re.search(r'<(?!/?(b|code)>)', text))
             self.assertLess(len(html.unescape(re.sub('<[^>]+>', '', text))), 4096)
@@ -137,7 +178,7 @@ mention = "123456789012345678"''')
             told = [h['text'] for h in cfg.history()]
             self.assertEqual(sorted(told), ['Telegram for problems: HTTPError 403', 'Telegram for results: no bot token in telegram_token_file'])
             self.assertNotIn('made-up', cfg.history_file.read_text() + ''.join(dockback.LINES[said:]))
-        self.assertEqual((len(got), len(good)), (1, 1))
+        self.assertEqual(([p.split('/')[-1] for p, _ in got], len(good)), (['sendRichMessage', 'sendMessage'], 1))
 
     def test_the_version_of_ubuntu_is_not_the_version_of_the_app(self):
         image = {'Created': '2030-01-02T00:00', 'Config': {'Labels': {'org.opencontainers.image.version': '24.04', 'org.opencontainers.image.ref.name': 'ubuntu'}}}

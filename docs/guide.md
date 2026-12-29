@@ -115,7 +115,8 @@ it to yourself, or leave `alerts_file` out and use `sudo dockback-web setup-link
 ## Telegram
 
 Telegram can be used next to Discord or instead of it. It gets the same messages. Failures, and results that wait for you,
-arrive with a sound, and the rest silently.
+arrive with a sound, and the rest silently. When the page has an `https://` address,
+each message has a button that opens it.
 
 1. Send `/newbot` to [@BotFather](https://t.me/BotFather). It gives you the bot's token.
 2. Open the chat with your new bot and press Start. A bot can't write to you before that.
