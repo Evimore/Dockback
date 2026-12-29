@@ -91,7 +91,7 @@ class Case(unittest.TestCase):
         (ctx / 'app.sh').write_text(APP)
         (ctx / 'Dockerfile').write_text(
             f'FROM {self.base}\nCOPY app.sh /app.sh\nENV SCHEMA={schema} BREAK="{breaks}"\n'
-            f'LABEL org.opencontainers.image.version={schema}.0\nENTRYPOINT ["sh", "/app.sh"]\n')
+            f'LABEL org.opencontainers.image.version={schema}.0 test={self.id}\nENTRYPOINT ["sh", "/app.sh"]\n')
         ref = f'{self.image}{name}:{tag}'
         # Building takes over the name, and Docker may forget an image without one.
         old = sh('docker', 'images', '-q', ref)
@@ -103,7 +103,8 @@ class Case(unittest.TestCase):
             new = sh('docker', 'image', 'inspect', '-f', '{{.Id}}', ref)
             sh('docker', 'tag', ref + '-old', ref)
             sh('docker', 'rmi', ref + '-old')
-            sh('docker', 'rmi', new, check=False)  # some versions of Docker keep it without a name; it is only in the registry now
+            sh('docker', 'rmi', new, check=False)  # some versions of Docker keep it without a name: it should only be in the registry
+            self.assertNotEqual(sh('docker', 'image', 'inspect', '-f', '{{len .RepoTags}}', new, check=False), '0', 'an unnamed image stayed behind')
 
     base = 'busybox:stable'
 
