@@ -21,6 +21,7 @@ import concurrent.futures
 import contextlib
 import datetime
 import fcntl
+import html
 import json
 import math
 import os
@@ -60,6 +61,8 @@ class Unreachable(Problem):
     """A registry did not answer or allows no more requests. Nothing is wrong with the app: try again later."""
 
 
+TELEGRAM = 'https://api.telegram.org'
+TOKEN = re.compile(r'\d{5,20}:[\w-]{30,100}')  # of a Telegram bot
 LINES = []  # what this process has said, to keep with the entries of the log
 
 
@@ -130,7 +133,7 @@ def write_json(path, data):
 
 
 # What the web page may change. Folders, commands and addresses only come from the settings file.
-PAGE_SETTINGS = {'': {'min_free_gb', 'backup_time'}, 'notify': {'mention', 'updates_file', 'alerts_file'}, 'web': {'timezone'}, 'defaults': {'timeout', 'keep'},
+PAGE_SETTINGS = {'': {'min_free_gb', 'backup_time'}, 'notify': {'mention', 'updates_file', 'alerts_file', 'telegram_chat', 'telegram_token_file', 'telegram_token_name'}, 'web': {'timezone'}, 'defaults': {'timeout', 'keep'},
                  'stacks': {'title', 'link', 'icon', 'timeout', 'exclude', 'enabled'}}
 
 
@@ -185,6 +188,8 @@ class Config:
         self.notify = raw.get('notify', {})
         if not re.fullmatch(r'(\d{15,20})?', str(self.notify.get('mention', ''))):
             raise Problem('mention under [notify] must be a Discord user ID, in quotes: only digits')
+        if not re.fullmatch(r'(-?\d{1,20})?', str(self.notify.get('telegram_chat', ''))):
+            raise Problem('telegram_chat under [notify] must be the number of a chat')
         self.web = raw.get('web', {})
         self.defaults = DEFAULTS | raw.get('defaults', {})
         self.raw = raw.get('stacks', {})
@@ -1136,12 +1141,12 @@ def late_embed(titles):
     return embed('Registry limit reached or no answer', ORANGE, say=f'⚠️ Not checked for a week: {", ".join(titles)}')
 
 
-def split(e):
+def split(e, most=5500):
     """Discord takes at most 25 fields and 6000 characters in one message."""
     parts, size = [e | {'fields': []}], len(e['title'] + e['description'])
     for f in e['fields']:
         n = len(f['name'] + f['value'])
-        if len(parts[-1]['fields']) == 25 or size + n > 5500:
+        if len(parts[-1]['fields']) == 25 or size + n > most:
             parts.append({'title': e['title'], 'color': e['color'], 'description': '', 'fields': [], 'say': ''})
             size = len(e['title'])
         parts[-1]['fields'].append(f)
@@ -1149,15 +1154,20 @@ def split(e):
     return parts
 
 
-def send(cfg, kind, *embeds, mention=False):
+def not_sent(cfg, where, kind, e):
+    """Says only the kind of error: its own text can hold the address, which nobody else may have."""
+    why = str(e) if isinstance(e, Problem) else f'{type(e).__name__} {getattr(e, "code", "")}'.strip()
+    log(f'could not send the {kind} message to {where}: {why}')
+    with contextlib.suppress(OSError):
+        cfg.record('', 'not sent', f'{where} for {"problems" if kind == "alerts" else "results"}: {why}')
+
+
+def send_discord(cfg, kind, *embeds, mention=False):
     """Post to a Discord webhook. The address is read from a file, so it is not in the settings.
 
-    'mention' pings the person from the settings. The channel must allow mentions: a mute blocks them. Returns whether it arrived."""
-    f = cfg.notify.get(kind + '_file')
-    if not f:
-        return False
+    'mention' pings the person from the settings. The channel must allow mentions: a mute blocks them."""
     try:
-        url = pathlib.Path(f).read_text().strip()
+        url = pathlib.Path(cfg.notify[kind + '_file']).read_text().strip()
         now = datetime.datetime.now(datetime.UTC).isoformat()
         who = cfg.notify.get('mention') if mention else None
         for part in [p for e in embeds for p in split(e)]:
@@ -1169,15 +1179,68 @@ def send(cfg, kind, *embeds, mention=False):
                 who = None  # once is enough
             if cfg.notify.get('avatar'):
                 body['avatar_url'] = cfg.notify['avatar']
-            req = urllib.request.Request(url, json.dumps(body).encode(),
-                                         {'Content-Type': 'application/json', 'User-Agent': 'dockback'})
-            urllib.request.urlopen(req, timeout=20).read()
+            post(url, body)
         return True
     except Exception as e:
-        log(f'could not send the {kind} message: {type(e).__name__}')
-        with contextlib.suppress(OSError):
-            cfg.record('', 'not sent', f'Discord webhook for {"problems" if kind == "alerts" else "results"}: {type(e).__name__}')
+        not_sent(cfg, 'Discord webhook', kind, e)
         return False
+
+
+def telegram_token(cfg):
+    """The bot's token from its file: the whole file, or the line NAME=token when the settings give a name."""
+    text, name = pathlib.Path(cfg.notify['telegram_token_file']).read_text(), cfg.notify.get('telegram_token_name')
+    if name:
+        text = next((line.partition('=')[2] for line in text.splitlines() if line.partition('=')[0].strip() == name), '')
+    token = text.strip().strip('"\'')
+    if not TOKEN.fullmatch(token):
+        raise Problem('no bot token in telegram_token_file')
+    return token
+
+
+def telegram_texts(e):
+    """The same message as text. Telegram takes 4096 characters, and has bold and code but no boxes."""
+    def rich(text):
+        return re.sub(r'`([^`\n]+)`|\*\*([^*\n]+)\*\*', lambda m: f'<code>{m[1]}</code>' if m[1] else f'<b>{m[2]}</b>', html.escape(text))
+
+    for p in split(e, 3500 - len(e['say'])):
+        title = f'<b>{html.escape(p["title"])}</b>' if p['title'] else ''
+        if title and p.get('url'):
+            title = f'<a href="{html.escape(p["url"])}">{title}</a>'
+        head = '\n'.join(x for x in (rich(p['say']), title, rich(p['description'])) if x)
+        yield '\n\n'.join([*([head] if head else []), *(f'<b>{html.escape(f["name"])}</b>\n{rich(f["value"])}' for f in p['fields'])])
+
+
+def send_telegram(cfg, kind, *embeds, sound=False):
+    """Send as the bot from the settings. Routine results arrive without a sound."""
+    try:
+        url = f'{TELEGRAM}/bot{telegram_token(cfg)}/sendMessage'
+        for text in [x for e in embeds for x in telegram_texts(e)]:
+            post(url, {'chat_id': str(cfg.notify['telegram_chat']), 'text': text, 'parse_mode': 'HTML', 'disable_notification': not sound,
+                       'link_preview_options': {'is_disabled': True}})  # a preview would open the links, also the one to set a password
+        return True
+    except Exception as e:
+        not_sent(cfg, 'Telegram', kind, e)
+        return False
+
+
+def post(url, body):
+    req = urllib.request.Request(url, json.dumps(body).encode(), {'Content-Type': 'application/json', 'User-Agent': 'dockback'})
+    urllib.request.urlopen(req, timeout=20).read()
+
+
+def places(cfg, kind='alerts'):
+    """Where messages of this kind go."""
+    n = cfg.notify
+    return ['Discord'] * bool(n.get(kind + '_file')) + ['Telegram'] * bool(n.get('telegram_chat') and n.get('telegram_token_file'))
+
+
+def send(cfg, kind, *embeds, mention=False):
+    """Send a message to every place that is set up. 'mention' is for results that wait for a person. Returns where it arrived."""
+    if not embeds:
+        return []
+    to = {'Discord': lambda: send_discord(cfg, kind, *embeds, mention=mention),
+          'Telegram': lambda: send_telegram(cfg, kind, *embeds, sound=mention or kind == 'alerts')}
+    return [where for where in places(cfg, kind) if to[where]()]
 
 
 def send_examples(cfg):

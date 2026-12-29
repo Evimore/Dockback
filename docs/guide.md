@@ -4,6 +4,7 @@
 - [Open the page from other devices](#open-the-page-from-other-devices)
 - [The web page](#the-web-page)
 - [Discord](#discord)
+- [Telegram](#telegram)
 - [Backups](#backups)
 - [Versions and upgrades](#versions-and-upgrades)
 - [Command line](#command-line)
@@ -99,9 +100,9 @@ log passes 5 MB, checks that found nothing new lose their details after a month.
 **Export log** gives you everything in one zip file. Passwords, tokens and webhook addresses in it are replaced by `***`, as
 far as Dockback recognizes them, so look through it before you share it.
 
-**Settings** hold the schedule, backup time, restore points, Discord, and each app's name, address and icon. They are kept in
-`settings.json` in `copies_dir` and win over `/etc/dockback.toml`. Folders, commands and the page's own address can only be
-set in the file. All options are explained in [dockback.example.toml](../dockback.example.toml).
+**Settings** hold the schedule, backup time, restore points, Discord, Telegram, and each app's name, address and icon. They
+are kept in `settings.json` in `copies_dir` and win over `/etc/dockback.toml`. Folders, commands and the page's own address
+can only be set in the file. All options are explained in [dockback.example.toml](../dockback.example.toml).
 
 ## Discord
 
@@ -110,6 +111,20 @@ to "Only @mentions".
 
 Links to choose a new password go to the channel for alerts, so **whoever can read that channel can take over the page**. Keep
 it to yourself, or leave `alerts_file` out and use `sudo dockback-web setup-link`.
+
+## Telegram
+
+Telegram can be used next to Discord or instead of it. It gets the same messages. Failures, and results that wait for you,
+arrive with a sound, and the rest silently.
+
+1. Send `/newbot` to [@BotFather](https://t.me/BotFather). It gives you the bot's token.
+2. Open the chat with your new bot and press Start. A bot can't write to you before that.
+3. Find your chat ID. For a chat with yourself it is your own user ID, which a bot such as
+   [@userinfobot](https://t.me/userinfobot) tells you.
+4. Enter both in Settings, and press "Send test".
+
+Links to choose a new password go to this chat too, so **don't use a group that others can read**. To turn Telegram off,
+empty the chat ID.
 
 ## Backups
 
