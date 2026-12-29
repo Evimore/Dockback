@@ -824,8 +824,8 @@ RESULTS = {'updated': ('Updated', 'go'), 'undone': ('Update failed', 'bad'), 'er
            'settings': ('Settings changed', ''), 'blocked': ('Blocked', 'bad'), 'not sent': ('Not sent', 'bad')}
 # entries that are not about an app: what they are called, and their picture
 ABOUT = {'checked': ('Checked for updates', CHECK), 'ran': ('Update all', CHECK), 'settings': ('Settings changed', DIALS), 'password': ('Password changed', LOCK),
-         'link': ('Password link created', LOCK), 'login': ('Logged in', LOCK), 'blocked': ('Login', LOCK), 'not sent': ('Discord message', BELL),
-         'test': ('Discord test sent', BELL), 'started': ('Log started', DIALS)}
+         'link': ('Password link created', LOCK), 'login': ('Logged in', LOCK), 'blocked': ('Login', LOCK), 'not sent': ('Message', BELL),
+         'test': ('Test message sent', BELL), 'started': ('Log started', DIALS)}
 SHOW = {'updates': ('Updates', ('updated', 'went back', 'undone', 'skipped', 'ran')), 'checks': ('Checks', ('checked',)),
         'problems': ('Problems', ('undone', 'error', 'skipped', 'blocked', 'not sent')),
         'settings': ('Settings', ('settings', 'password', 'link', 'login', 'blocked', 'paused', 'resumed', 'test', 'started'))}
@@ -1107,7 +1107,7 @@ class Page:
         times = ''.join(f'<p class="small soft">{line}</p>' for line in ([f'Checked {self.when(looked, inside=True)}'] if looked else []) +
                            [f'<a href="/settings">{f"Auto-update {self.when(coming, inside=True)}" if coming else "Auto-updates off"}</a>'] +
                            ([f'Backup time until {self.clock(self.until)}'] if self.until else []) +
-                           ([] if self.cfg.notify.get('alerts_file') else ['<a href="/settings">Discord messages off</a>']))
+                           ([] if core.places(self.cfg) else ['<a href="/settings">Messages off</a>']))
         buttons = ''
         if ready:
             buttons = (self.button('Update all', 'update-all', 'main') if len(ready) > 1 else
@@ -1306,18 +1306,23 @@ class Page:
                                 placeholder='Saved. Paste a new address to replace it.' if there else 'https://discord.com/api/webhooks/…')
         hooks += self.entry('mention', 'Your Discord user ID', n.get('mention', ''), inputmode='numeric', maxlength=20,
                             hint='Mentions you when an update is skipped because the disk is full, and when an app was not checked for a week. Set the results channel to "Only @mentions".')
+        there = n.get('telegram_token_file') and pathlib.Path(n['telegram_token_file']).is_file()
+        bot = (self.entry('token', 'Bot token', hint='From @BotFather. Press Start in the chat with your bot, or it cannot write to you.', kind='password', autocomplete='off',
+                          maxlength=130, placeholder='Saved. Paste a new token to replace it.' if there else '123456789:…')
+               + self.entry('chat', 'Chat ID', n.get('telegram_chat', ''), maxlength=21, placeholder='123456789',
+                            hint='Your own user ID, for a private chat with the bot. Links to set a password go there too. Leave empty to turn Telegram off.'))
         off = [s for s in self.cfg.names() if not self.cfg.stack(s).opts['enabled']]
         rows = ''.join(f'<li><div><strong>{e(self.title(s))}</strong><p class="small soft">Turned off</p></div>{self.button("Manage", "manage", name=s)}</li>' for s in off)
         try:
             rows += ''.join(f'<li><div><strong>{e(name)}</strong><p class="small soft">{e(why)}</p></div></li>' for name, why in not_managed(self.cfg))
         except core.Problem as x:
             rows += f'<li>{e(str(x))}</li>'
-        test = self.button('Send test', 'test') if n.get('alerts_file') or n.get('updates_file') else ''
+        test = {where: f'<br>{self.button("Send test", "test", to=where)}' for where in core.places(self.cfg) + core.places(self.cfg, 'updates')}
         return 'Settings', (
             '<h1>Settings</h1><div class="set">'
             + (f'<br><p class="note bad" role="alert">{e(wrong)}</p>' if wrong else '')
-            + f'<h2>Updates</h2>{self.form("save-updates", out)}<h2>Discord</h2>{self.form("save-notify", hooks)}'
-            + (f'<br>{test}' if test else '')
+            + f'<h2>Updates</h2>{self.form("save-updates", out)}<h2>Discord</h2>{self.form("save-notify", hooks)}{test.get("Discord", "")}'
+            + f'<h2>Telegram</h2>{self.form("save-telegram", bot)}{test.get("Telegram", "")}'
             + (f'<h2>Not managed</h2><div class="card"><ul class="list">{rows}</ul></div>' if rows else '')
             + '<h2>Password</h2>' + self.form('save-password', '<input type="hidden" name="username" value="dockback" autocomplete="username"><div class="two">'
                 + self.entry('now', 'Current password', kind='password', autocomplete='current-password', required='', maxlength=200)
@@ -1331,6 +1336,15 @@ class Page:
 def gate(title, text, form):
     text = f'<p class="soft">{text}</p>' if text else ''
     return title, f'<div class="gate"><div class="card">{ICON}<h1>{e(title)}</h1>{text}{form}</div></div>'
+
+
+def keep_secret(file, text):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(f'.{file.name}.tmp')
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
+        f.write(text + '\n')
+    os.replace(tmp, file)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -1475,15 +1489,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.message('Not found', 'This page or app does not exist.', 404)
 
     def login_page(self, wrong='', code=200):
-        discord = self.cfg.notify.get('alerts_file')
+        where = ' and '.join(core.places(self.cfg))
         send = '<form method="post" action="/send-link"><button>{}</button></form>'
         if not self.login.has_password():
-            text = 'Set a password using a one-time link.' + ('' if discord else ' Get it on the server:<br><code>sudo dockback-web setup-link</code>')
-            return self.page(*gate('Set up Dockback', text, send.format('Send link to Discord') if discord else ''), code=code, nav=False)
+            text = 'Set a password using a one-time link.' + ('' if where else ' Get it on the server:<br><code>sudo dockback-web setup-link</code>')
+            return self.page(*gate('Set up Dockback', text, send.format(f'Send link to {where}') if where else ''), code=code, nav=False)
         form = (f'{f"""<p class="note bad small" role="alert">{e(wrong)}</p>""" if wrong else ""}<form method="post" action="/login">'
                 '<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus>'
                 '<button class="main">Log in</button></form>')
-        help_ = (send.format('Send reset link to Discord') if discord else '<p class="small">Run <code>sudo dockback-web setup-link</code> on the server.</p>')
+        help_ = (send.format(f'Send reset link to {where}') if where else '<p class="small">Run <code>sudo dockback-web setup-link</code> on the server.</p>')
         self.page(*gate('Log in to Dockback', '', f'{form}<details><summary class="small">Forgot password?</summary>{help_}</details>'),
                   code=code, nav=False)
 
@@ -1534,7 +1548,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.login.log_out(self.token())
             return self.go('/', Set_Cookie=self.set_cookie('', 0))
         what = self.path.removeprefix('/do/')
-        save = {'save-updates': self.save_updates, 'save-notify': self.save_notify, 'save-password': self.save_password}.get(what)
+        save = {'save-updates': self.save_updates, 'save-notify': self.save_notify, 'save-telegram': self.save_telegram, 'save-password': self.save_password}.get(what)
         if save:
             try:
                 return save(form)
@@ -1628,6 +1642,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.note('', *changes)
         self.go('/settings?saved')
 
+    def save_telegram(self, form):
+        token, chat, old = form.get('token', '').strip(), form.get('chat', '').strip(), self.cfg.notify
+        if token and not core.TOKEN.fullmatch(token):
+            raise core.Problem('That is not a bot token. Copy the whole token from @BotFather.')
+        if not re.fullmatch(r'(-?\d{1,20})?', chat):
+            raise core.Problem('A chat ID is a number.')
+        if chat and not token and not old.get('telegram_token_file'):
+            raise core.Problem('Add the bot token too.')
+        if token and not chat:
+            raise core.Problem('Add the chat ID too.')
+        new = {'telegram_chat': chat}
+        if token:  # always in a file of its own: the one in the settings file can hold more than this token
+            file = self.cfg.copies / 'telegram-token'
+            keep_secret(file, token)
+            new |= {'telegram_token_file': str(file), 'telegram_token_name': ''}
+        base = self.cfg.from_file.get('notify', {})
+
+        def edit(page):
+            for key, value in new.items():
+                self.put(page.setdefault('notify', {}), key, value, str(base.get(key, '')))
+        self.change(edit)
+        self.note('', token and 'Telegram bot token replaced', chat != str(old.get('telegram_chat', '')) and ('Telegram chat ID changed' if chat else 'Telegram turned off'))
+        self.go('/settings?saved')
+
     def save_notify(self, form):
         mention, files = form.get('mention', '').strip(), {}
         if not re.fullmatch(r'(\d{15,20})?', mention):
@@ -1638,12 +1676,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for kind, address in hooks.items():
             if address:
                 file = pathlib.Path(self.cfg.notify.get(kind + '_file') or self.cfg.copies / f'{kind}-webhook')
-                file.parent.mkdir(parents=True, exist_ok=True)
-                tmp = file.with_name(f'.{file.name}.tmp')
-                tmp.unlink(missing_ok=True)
-                with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
-                    f.write(address + '\n')
-                os.replace(tmp, file)
+                keep_secret(file, address)
                 files[kind + '_file'] = str(file)
         base, old_mention = self.cfg.from_file.get('notify', {}), self.cfg.notify.get('mention', '')
 
@@ -1722,30 +1755,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 del page['stacks'][name]
         self.change(edit)
 
-    def send_test(self):
+    def send_test(self, to):
         ok = []
         for kind, say in (('alerts', 'Problems arrive here.'), ('updates', 'Results arrive here.')):
-            if self.cfg.notify.get(kind + '_file'):
-                ok.append(core.send(self.cfg, kind, core.embed('Test from Dockback', core.GREEN, say=f'🧪 Test: {say}'), mention=kind == 'updates'))
+            if to in core.places(self.cfg, kind):
+                test = core.embed('Test from Dockback', core.GREEN, say=f'🧪 Test: {say}')
+                ok.append(core.send_telegram(self.cfg, kind, test, sound=kind == 'alerts') if to == 'Telegram' else
+                          core.send_discord(self.cfg, kind, test, mention=kind == 'updates'))
         if not ok:
-            return self.message('Discord not set up', 'Add a webhook in the settings first.', 400)
+            return self.message('Nothing to test', 'Set up Discord or Telegram in the settings first.', 400)
         if not all(ok):
-            return self.message('Discord not reachable', 'Check the webhook addresses in the settings.', 502)
-        self.cfg.record('', 'test', '', quiet=True)
-        self.message('Test sent', 'Check your Discord channels.', 200)
+            return self.message(f'{to} not reachable', 'Check the bot token and chat ID, and press Start in the chat with your bot.' if to == 'Telegram' else
+                                'Check the webhook addresses in the settings.', 502)
+        self.cfg.record('', 'test', to, quiet=True)
+        self.message('Test sent', 'Check Telegram. The first message has a sound.' if to == 'Telegram' else 'Check your Discord channels.', 200)
 
     def send_link(self):
-        if not self.cfg.notify.get('alerts_file'):
-            return self.message('Discord not set up', 'Run "sudo dockback-web setup-link" on the server.', 404)
+        where = ' and '.join(core.places(self.cfg))
+        if not where:
+            return self.message('No messages set up', 'Run "sudo dockback-web setup-link" on the server.', 404)
         link = self.login.new_link(self.cfg, limit=True)  # anyone who reaches the page can ask, so only a few an hour
         if not link:
-            return self.message('Too many links', 'Use one already sent to Discord, or try again in an hour.', 429)
-        if not core.send(self.cfg, 'alerts', core.embed('', core.ORANGE, say='🔑 Set your Dockback password.', fields=[
-                core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")])):
+            return self.message('Too many links', f'Use one already sent to {where}, or try again in an hour.', 429)
+        sent = core.send(self.cfg, 'alerts', core.embed('', core.ORANGE, say='🔑 Set your Dockback password.', fields=[
+                core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")]))
+        if not sent:
             self.login.drop_link(link)  # nobody has it, so it must not count towards the limit
-            return self.message('Discord not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)
-        self.cfg.record('', 'link', 'Sent to Discord. It works once, for an hour.')
-        self.message('Link sent', 'Check your Discord alerts channel. The link works once, for an hour.', 200)
+            return self.message(f'{where} not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)
+        self.cfg.record('', 'link', f'Sent to {" and ".join(sent)}. It works once, for an hour.')
+        self.message('Link sent', f'Check {" and ".join(sent)}. The link works once, for an hour.', 200)
 
     def act(self, what, form):
         name = form.get('name', '')
@@ -1757,7 +1795,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             before = urllib.parse.urlsplit(self.headers.get('Referer', '')).path
             return self.go(before if re.fullmatch(r'/(activity|settings|app/[\w.%~-]+)', before) else '/')
         if what == 'test':
-            return self.send_test()
+            return self.send_test(form.get('to', ''))
         simple = {'look': ['look'], 'update-all': ['update'], 'recover': ['recover']}
         if what in simple and not (what == 'look' and name):
             args, back = simple[what], '/'

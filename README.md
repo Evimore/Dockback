@@ -66,7 +66,7 @@ If the power goes out halfway, the update is rolled back at the next start.
 - **Major upgrades** wait for your approval, for apps [set up that way](docs/guide.md#versions-and-upgrades).
 - **Failed versions** are skipped until a newer one comes out.
 - **Backup time:** no update starts while your backups run.
-- **Discord messages** for results and problems.
+- **Discord and Telegram messages** for results and problems.
 - **Command line** for updates, rollbacks and restore points.
 
 <p align="center">

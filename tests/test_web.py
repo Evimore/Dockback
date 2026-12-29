@@ -113,7 +113,7 @@ class Web(Base):
         for _ in range(web.MAX_LINKS + 1):
             self.assertIn('Discord not reachable', self.ask('POST', '/send-link').text)
         self.assertEqual(json.loads(self.login.file.read_text())['links'], [], 'links that never arrived do not count')
-        web.core.send = lambda cfg, kind, *embeds: sent.append(embeds[0]['fields'][0]['value']) or True
+        web.core.send = lambda cfg, kind, *embeds: sent.append(embeds[0]['fields'][0]['value']) or ['Discord']
         self.assertEqual([self.ask('POST', '/send-link').status for _ in range(6)], [200] * web.MAX_LINKS + [429] * (6 - web.MAX_LINKS))
         self.assertEqual(len(sent), web.MAX_LINKS)
         self.assertEqual(self.ask('POST', '/setup', {'code': 'junk', 'password': 'long enough now'}).status, 403)
@@ -486,6 +486,36 @@ class Web(Base):
         self.assertIn('123456789012345678', page)
         self.assertEqual(self.save('save-notify').status, 303)
         self.assertEqual(web.core.Config(self.conf).notify, {'alerts_file': str(file)}, 'an empty field keeps the address')
+
+    def test_telegram_is_set_up_on_the_page(self):
+        self.set_up_and_log_in()
+        token, shared = '123456789:' + 'made-up_' * 5, self.tmp / 'tokens.env'
+        shared.write_text('SOME_BOT=x\n')
+        self.conf.write_text(self.conf.read_text().replace('[web]', f'[notify]\ntelegram_token_file = "{shared}"\ntelegram_token_name = "SOME_BOT"\n[web]'))
+        web.Handler.cfg = web.core.Config(self.conf)
+        self.assertIn('Messages off', self.ask('GET', '/').text)
+        for wrong in {'token': 'https://example.com/x', 'chat': '1'}, {'token': token, 'chat': '@someone'}, {'token': token}:
+            self.assertEqual(self.save('save-telegram', **wrong).status, 400, wrong)
+        self.assertEqual(self.save('save-telegram', token=token, chat='-100123').status, 303)
+        file, cfg = self.cfg.copies / 'telegram-token', web.core.Config(self.conf)
+        self.assertEqual((file.stat().st_mode & 0o077, web.core.telegram_token(cfg), shared.read_text()), (0, token, 'SOME_BOT=x\n'))
+        page = self.ask('GET', '/settings').text
+        self.assertIn('value="-100123"', page)
+        self.assertNotIn('made-up', page)
+        self.assertNotIn('Messages off', self.ask('GET', '/').text)
+        sent = []
+        self.addCleanup(setattr, web.core, 'post', web.core.post)
+        web.core.post = lambda url, body: sent.append(body)
+        self.assertEqual(self.do('test', to='Discord').status, 400)
+        self.assertEqual(self.do('test', to='Telegram').status, 200)
+        self.assertEqual([b['disable_notification'] for b in sent], [False, True])
+        self.assertIn('Check Telegram.', self.ask('POST', '/send-link').text)
+        self.assertIn('/setup?code=', sent[-1]['text'])
+        self.assertEqual(self.save('save-telegram', chat='').status, 303)
+        self.assertEqual(web.core.places(web.core.Config(self.conf)), [], 'no chat turns it off')
+        self.assertEqual([h['text'] for h in self.cfg.history() if h['result'] == 'settings'][:2],
+                         ['Telegram turned off', 'Telegram bot token replaced. Telegram chat ID changed'])
+        self.assertNotIn('made-up', self.cfg.history_file.read_text())
 
     def test_an_app_can_be_changed_on_the_page(self):
         self.set_up_and_log_in()
