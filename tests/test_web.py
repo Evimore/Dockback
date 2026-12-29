@@ -510,7 +510,7 @@ class Web(Base):
         self.assertEqual(self.do('test', to='Telegram').status, 200)
         self.assertEqual([b['disable_notification'] for b in sent], [False, True])
         self.assertIn('Check Telegram.', self.ask('POST', '/send-link').text)
-        self.assertIn('/setup?code=', sent[-1]['text'])
+        self.assertIn('/setup?code=', sent[-1]['rich_message']['html'], 'no button for an address without https')
         self.assertEqual(self.save('save-telegram', chat='').status, 303)
         self.assertEqual(web.core.places(web.core.Config(self.conf)), [], 'no chat turns it off')
         self.assertEqual([h['text'] for h in self.cfg.history() if h['result'] == 'settings'][:2],

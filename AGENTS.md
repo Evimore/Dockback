@@ -55,6 +55,8 @@ went wrong and what to do.
   what happened first, then the app. "Update failed: Some App. Rolled back and running."
 - Discord mentions the user only for what waits for them: no space for a restore point, or an app not checked for a
   week. Never for upgrades. Those two and failures have a sound on Telegram, and everything else arrives silently.
+- A Telegram message has a heading with 🔴 for a problem, 🟡 for a warning or 🔵 for news, a quote with "Label: value"
+  lines, and one button. What it says differently from Discord is in `rich`.
 
 ## Commits and pull requests
 

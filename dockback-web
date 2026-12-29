@@ -1757,9 +1757,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def send_test(self, to):
         ok = []
-        for kind, say in (('alerts', 'Problems arrive here.'), ('updates', 'Results arrive here.')):
+        for kind, what in (('alerts', 'Problems'), ('updates', 'Results')):
             if to in core.places(self.cfg, kind):
-                test = core.embed('Test from Dockback', core.GREEN, say=f'🧪 Test: {say}')
+                test = core.embed('Test from Dockback', core.GREEN, say=f'🧪 Test: {what} arrive here.',
+                                  first=[core.field(what, f'Arrive here, {"with a" if kind == "alerts" else "without"} sound')])
                 ok.append(core.send_telegram(self.cfg, kind, test, sound=kind == 'alerts') if to == 'Telegram' else
                           core.send_discord(self.cfg, kind, test, mention=kind == 'updates'))
         if not ok:
@@ -1778,7 +1779,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not link:
             return self.message('Too many links', f'Use one already sent to {where}, or try again in an hour.', 429)
         sent = core.send(self.cfg, 'alerts', core.embed('', core.ORANGE, say='🔑 Set your Dockback password.', fields=[
-                core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")]))
+            core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")],
+            head='Set your Dockback password', button=('Set password', link)))
         if not sent:
             self.login.drop_link(link)  # nobody has it, so it must not count towards the limit
             return self.message(f'{where} not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)
