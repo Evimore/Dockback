@@ -22,11 +22,12 @@ install:
 	sh install.sh
 
 dist:
-	mkdir -p $(DIST)/systemd
+	mkdir -p $(DIST)/systemd $(DIST)/docs
 	sed "s/^VERSION = 'dev'/VERSION = '$(VERSION)'/" dockback >$(DIST)/dockback
 	cp dockback-web install.sh $(DIST)/
 	chmod 755 $(DIST)/dockback $(DIST)/dockback-web
 	cp README.md LICENSE dockback.example.toml $(DIST)/
+	cp docs/guide.md $(DIST)/docs/
 	cp systemd/* $(DIST)/systemd/
 	tar -C build -czf build/dockback-$(VERSION).tar.gz dockback-$(VERSION)
 	cd build && sha256sum *.tar.gz >SHA256SUMS
