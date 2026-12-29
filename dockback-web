@@ -1338,6 +1338,15 @@ def gate(title, text, form):
     return title, f'<div class="gate"><div class="card">{ICON}<h1>{e(title)}</h1>{text}{form}</div></div>'
 
 
+def keep_secret(file, text):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(f'.{file.name}.tmp')
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
+        f.write(text + '\n')
+    os.replace(tmp, file)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version, sys_version, timeout = 'dockback', '', 30
     conf = login = job = cfg = session = None
@@ -1633,15 +1642,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.note('', *changes)
         self.go('/settings?saved')
 
-    @staticmethod
-    def keep_secret(file, text):
-        file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = file.with_name(f'.{file.name}.tmp')
-        tmp.unlink(missing_ok=True)
-        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
-            f.write(text + '\n')
-        os.replace(tmp, file)
-
     def save_telegram(self, form):
         token, chat, old = form.get('token', '').strip(), form.get('chat', '').strip(), self.cfg.notify
         if token and not core.TOKEN.fullmatch(token):
@@ -1655,7 +1655,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         new = {'telegram_chat': chat}
         if token:  # always in a file of its own: the one in the settings file can hold more than this token
             file = self.cfg.copies / 'telegram-token'
-            self.keep_secret(file, token)
+            keep_secret(file, token)
             new |= {'telegram_token_file': str(file), 'telegram_token_name': ''}
         base = self.cfg.from_file.get('notify', {})
 
@@ -1676,7 +1676,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for kind, address in hooks.items():
             if address:
                 file = pathlib.Path(self.cfg.notify.get(kind + '_file') or self.cfg.copies / f'{kind}-webhook')
-                self.keep_secret(file, address)
+                keep_secret(file, address)
                 files[kind + '_file'] = str(file)
         base, old_mention = self.cfg.from_file.get('notify', {}), self.cfg.notify.get('mention', '')
 
