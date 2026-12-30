@@ -183,7 +183,7 @@ class Good(Case):
         self.assertIn('updated 1.0 → 2.0', self.tool('update'))
         self.assertVersion(2)
         self.assertEqual(self.schema(), '2')
-        self.assertIn('✅ 1 updated ✅', self.messages[-1][1])
+        self.assertIn('✅ Updated: ', self.messages[-1][1])
         self.assertIn('`1.0` → `2.0`', self.messages[-1][1])
         self.assertEqual(self.messages[-1][0], '/updates')
         first, = self.copies()

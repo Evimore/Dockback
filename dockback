@@ -46,7 +46,7 @@ COMPOSE_FILES = 'compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-com
 OVERRIDES = 'compose.override.yml', 'compose.override.yaml', 'docker-compose.override.yml', 'docker-compose.override.yaml'
 DEFAULTS = {'data': ['.'], 'exclude': [], 'timeout': 300, 'settle': 30, 'keep': 3, 'enabled': True,
             'busy': '', 'watch': [], 'stop_timeout': 60, 'title': '', 'link': '', 'icon': '', 'project': ''}
-GREEN, ORANGE, GRAY, RED, PURPLE = 0x00FF00, 0xFFA500, 0x95A5A6, 0xFF0000, 0x9B7BFF
+GREEN, ORANGE, GRAY, RED, PURPLE = 0x2ECC71, 0xF39C12, 0x95A5A6, 0xE74C3C, 0x9B7BFF
 NOT_RUNNING, FAILED_BEFORE, NO_SPACE = 'Not running', 'New version failed before', 'Not enough disk space for a restore point'
 HISTORY_BYTES = 5_000_000
 DID, READ = [], {}  # what this process has added to the log, and the log as it was read last
@@ -62,6 +62,7 @@ class Unreachable(Problem):
 
 
 TELEGRAM = 'https://api.telegram.org'
+SILENT = 1 << 12  # Discord shows the message without a notification
 TOKEN = re.compile(r'\d{5,20}:[\w-]{30,100}')  # of a Telegram bot
 LINES = []  # what this process has said, to keep with the entries of the log
 
@@ -976,7 +977,7 @@ def seen(cfg, ok, failed):
     write_json(cfg.state_file, state | {'checked': checked, 'late_told': told | dict.fromkeys(new, now)})
     if new:
         titles = sorted({cfg.stack(k.split('/')[0]).title for k in new})
-        send(cfg, 'updates', late_embed(titles), mention=True)
+        send(cfg, 'updates', late_message(titles), mention=True)
     return late
 
 
@@ -1092,11 +1093,8 @@ def newer_majors_quietly(cfg, stacks):
 
 # --- messages
 
-# What only Telegram shows is in "rich": it has no colored box, but a heading, a quote with one line for each field, and a button.
-
-def field(name, value, inline=False, **rich):
-    """In 'rich', 'label' and 'text' replace the name and the value, and the label opens 'link'."""
-    return {'name': name[:256], 'value': value[:1024] or '-', 'inline': inline, 'rich': rich}
+def field(name, value, link=''):
+    return {'name': name[:256], 'value': value[:1024] or '-', 'link': link}
 
 
 def why_field(text):
@@ -1104,12 +1102,13 @@ def why_field(text):
     return field('Reason', mask(text[:20000]))
 
 
-def embed(title, color, fields=(), text='', say='', url='', **rich):
-    """A colored box. 'say' is a sentence above it: phones show only that in a notification, never the box.
+def message(say, title, color, fields=(), text='', st=None, app='', path='', button=()):
+    """What Discord and Telegram each show in their own way.
 
-    In 'rich' are the 'head', the fields to put 'first', the 'button' and the 'path' of the page that the usual button opens."""
-    return {'title': title[:256], 'color': color, 'description': text[:2000], 'fields': list(fields), 'say': say[:1500], 'rich': rich,
-            **({'url': url} if url else {})}
+    'say' is one sentence with everything that matters: a phone shows nothing else of a message on Discord. 'st' or 'app' is
+    the app that it is about, 'path' the page that it opens, and 'button' something else to open: its name and address."""
+    return {'say': say[:1500], 'title': title[:200], 'color': color, 'fields': list(fields), 'text': text[:2000], 'path': path, 'button': button,
+            'app': st.title if st else app, 'link': st.opts['link'] if st else '', 'icon': st.opts['icon'] if st else ''}
 
 
 def versions(st):
@@ -1118,54 +1117,66 @@ def versions(st):
 
 
 def app_field(st, text):
-    return field(st.title, text + (f'\n{st.opts["link"]}' if st.opts['link'] else ''), text=text, link=st.opts['link'])
+    return field(st.title, text, st.opts['link'])
 
 
-def problem_embed(st, title, mark, what, now, *fields):
-    """A message about one app: what happened and how it is now in a sentence, and the details in a box that links to the app."""
-    return embed(title, RED, fields, say=f'{mark} {what}: {title}. {now}.', url=st.opts['link'] if st else '',
-                 head=f'{what}: {title}', first=[field('Now', now)], path=f'/app/{st.name}' if st else '')
+def problem_message(st, title, mark, what, now, *fields):
+    """What happened to an app, how it is now, and the details."""
+    return message(f'{mark} {what}: {title}. {now}.', what, RED, [field('Now', now), *fields], st=st, app=title, path=f'/app/{st.name}' if st else '')
 
 
-def undone_embed(st, *fields):
-    return problem_embed(st, st.title, '❌', 'Update failed', 'Rolled back and running', *fields)
+def undone_message(st, *fields):
+    return problem_message(st, st.title, '❌', 'Update failed', 'Rolled back and running', *fields)
 
 
-def attention_embed(st, title, reason):
-    return problem_embed(st, title, '🚨', 'Needs attention', 'It may be down, and updates are on hold', why_field(reason))
+def attention_message(st, title, reason):
+    return problem_message(st, title, '🚨', 'Needs attention', 'It may be down, and updates are on hold', why_field(reason))
 
 
-def updated_embed(fields):
-    if len(fields) == 1:
-        text = fields[0]['rich'].get('text', fields[0]['value'])
-        return embed('✅ 1 updated ✅', GREEN, [fields[0] | {'rich': {'label': 'Version', 'text': text}}], head=f'Updated: {fields[0]["name"]}')
-    return embed(f'✅ {len(fields)} updated ✅', GREEN, fields, head=f'{len(fields)} apps updated')
+def updated_message(done):
+    """'done' holds the updated apps, each with what changed in it."""
+    say = f'✅ Updated: {", ".join(st.title for st, _ in done)}'
+    if len(done) == 1:
+        say += f' to {done[0][0].changes[0][2]}' if len(done[0][0].changes) == 1 else ''
+        return message(say, 'Updated', GREEN, [field('Version', done[0][1])], st=done[0][0])
+    return message(say, f'{len(done)} apps updated', GREEN, [app_field(*x) for x in done])
 
 
-def with_upgrades(e, found, page=''):
+def nothing_message():
+    return message('✅ No new updates', 'No new updates', GREEN)
+
+
+def with_upgrades(m, found):
     """Adds the upgrades that are new since the last message, named as on the page. They wait for a person and need no hurry,
     so they never mention anyone. 'found' holds (app title, service, version in use, newest version, whether the page can install it)."""
-    more = [field(f'{t}: {s}' if s.lower() != t.lower() else t, f'Upgrade available: `{a}` → `{a + 1 if ours else b}`',
-                  label=f'Upgrade for {t}' + (f' ({s})' if s.lower() != t.lower() else ''), text=f'{a} → {a + 1 if ours else b}') for t, s, a, b, ours in found]
-    return e | {'fields': e['fields'] + more} | ({'url': page} if page and more else {})
+    more = [field(f'Upgrade for {t}' + (f' ({s})' if s.lower() != t.lower() else ''), f'`{a}` → `{a + 1 if ours else b}`') for t, s, a, b, ours in found]
+    names = ', '.join(dict.fromkeys(x[0] for x in found))
+    say = '. '.join(x for x in (m['say'], names and f'{"" if m["say"] else "⬆️ "}Upgrade available: {names}') if x)
+    return m | {'fields': m['fields'] + more, 'say': say[:1500]}
 
 
-def late_embed(titles):
-    what, why = f'Not checked for a week: {", ".join(titles)}', 'Registry limit reached or no answer'
-    return embed(why, ORANGE, say=f'⚠️ {what}', head=what, first=[field('Reason', why)])
+def late_message(titles):
+    what = f'Not checked for a week: {", ".join(titles)}'
+    return message(f'⚠️ {what}', what, ORANGE, [field('Reason', 'Registry limit reached or no answer')])
 
 
-def split(e, most=5500):
-    """Discord takes at most 25 fields and 6000 characters in one message."""
-    parts, size = [e | {'fields': []}], len(e['title'] + e['description'])
-    for f in e['fields']:
-        n = len(f['name'] + f['value'])
+def split(m, most):
+    """The same message in parts that are not too long."""
+    parts, size = [m | {'fields': []}], len(m['title'] + m['app'] + m['text'])
+    for f in m['fields']:
+        n = len(f['name'] + f['value'] + f['link']) + 10
         if len(parts[-1]['fields']) == 25 or size + n > most:
-            parts.append({'title': e['title'], 'color': e['color'], 'description': '', 'fields': [], 'say': '', 'rich': {}})
-            size = len(e['title'])
+            parts.append(m | {'say': '', 'text': '', 'fields': []})
+            size = len(m['title'] + m['app'])
         parts[-1]['fields'].append(f)
         size += n
     return parts
+
+
+def button_of(m, page):
+    """What the message opens, as a name and an address, or nothing: an address without https often works only at home, or not at all."""
+    name, address = m['button'] or ('Open Dockback', page.rstrip('/') + m['path'])
+    return (name, address) if address.startswith('https://') else None
 
 
 def kind_of(e):
@@ -1180,25 +1191,45 @@ def not_sent(cfg, where, kind, e):
         cfg.record('', 'not sent', f'{where} for {"problems" if kind == "alerts" else "results"}: {why}')
 
 
-def send_discord(cfg, kind, *embeds, mention=False):
+def discord_bodies(m, page):
+    """The sentence, and a colored box with the details: a title that opens the page, the app with its icon, and short things beside each other."""
+    link = button_of(m, page)
+    for p in split(m, 5500):  # Discord takes at most 25 fields and 6000 characters
+        fields = []
+        for f in p['fields']:
+            if not (link and f['value'] == link[1]):
+                more = f'\n[Open]({f["link"]})' if f['link'] else ''
+                fields.append({'name': f['name'], 'value': f['value'][:1024 - len(more)] + more, 'inline': f['name'] != 'Reason' and '\n' not in f['value']})
+        box = {'title': p['title'], 'color': p['color'], 'description': p['text'], 'fields': fields, 'url': link and link[1],
+               'timestamp': datetime.datetime.now(datetime.UTC).isoformat()}
+        if p['app']:
+            box['author'] = {'name': p['app'][:256], **{k: p[key] for k, key in (('url', 'link'), ('icon_url', 'icon')) if re.match('https?://', p[key])}}
+        yield {'content': p['say'], 'embeds': [{k: v for k, v in box.items() if v}]}
+
+
+def send_discord(cfg, kind, *messages, mention=False):
     """Post to a Discord webhook. The address is read from a file, so it is not in the settings.
 
-    'mention' pings the person from the settings. The channel must allow mentions: a mute blocks them."""
+    'mention' pings the person from the settings. The channel must allow mentions: a mute blocks them. Routine results arrive
+    silently. When Discord doesn't take the box, such as for an odd address in it, the sentence is sent alone."""
     try:
         url = pathlib.Path(cfg.notify[kind + '_file']).read_text().strip()
-        now = datetime.datetime.now(datetime.UTC).isoformat()
         who = cfg.notify.get('mention') if mention else None
-        for part in [p for e in embeds for p in split(e)]:
-            say = part.pop('say')
-            part['fields'] = [{k: v for k, v in f.items() if k != 'rich'} for f in part['fields']]
-            body = {'username': 'Dockback', 'embeds': [{k: v for k, v in part.items() if v and k != 'rich'} | {'timestamp': now}], 'content': say,
-                    'allowed_mentions': {'parse': []}}
+        same = {'username': 'Dockback', **({'avatar_url': cfg.notify['avatar']} if cfg.notify.get('avatar') else {})}
+        for body in [b for m in messages for b in discord_bodies(m, cfg.web.get('url', ''))]:
+            body |= same | {'allowed_mentions': {'parse': []}}
             if who:
-                body |= {'content': f'<@{who}> {say}', 'allowed_mentions': {'users': [who]}}
+                body |= {'content': f'<@{who}> {body["content"]}', 'allowed_mentions': {'users': [who]}}
                 who = None  # once is enough
-            if cfg.notify.get('avatar'):
-                body['avatar_url'] = cfg.notify['avatar']
-            post(url, body)
+            elif kind != 'alerts' or not body['content']:
+                body['flags'] = SILENT
+            try:
+                post(url, body)
+            except urllib.error.HTTPError as x:
+                if x.code != 400 or not body['content']:
+                    raise
+                log('Discord did not take the box. Sending only the sentence')
+                post(url, {k: v for k, v in body.items() if k != 'embeds'})
         return True
     except Exception as e:
         not_sent(cfg, 'Discord webhook', kind, e)
@@ -1216,20 +1247,21 @@ def telegram_token(cfg):
     return token
 
 
-def telegram_texts(e):
-    """The same message as text. Telegram takes 4096 characters, and has bold and code but no boxes."""
+def telegram_label(f):
+    name = html.escape(f['name'])
+    return f'<a href="{html.escape(f["link"])}">{name}</a>' if f['link'] else name
+
+
+def telegram_texts(m):
+    """The same message as text. Telegram takes 4096 characters."""
     def rich(text):
-        return re.sub(r'`([^`\n]+)`|\*\*([^*\n]+)\*\*', lambda m: f'<code>{m[1]}</code>' if m[1] else f'<b>{m[2]}</b>', html.escape(text))
+        return re.sub(r'`([^`\n]+)`|\*\*([^*\n]+)\*\*', lambda x: f'<code>{x[1]}</code>' if x[1] else f'<b>{x[2]}</b>', html.escape(text))
 
-    for p in split(e, 3500 - len(e['say'])):
-        title = f'<b>{html.escape(p["title"])}</b>' if p['title'] else ''
-        if title and p.get('url'):
-            title = f'<a href="{html.escape(p["url"])}">{title}</a>'
-        head = '\n'.join(x for x in (rich(p['say']), title, rich(p['description'])) if x)
-        yield '\n\n'.join([*([head] if head else []), *(f'<b>{html.escape(f["name"])}</b>\n{rich(f["value"])}' for f in p['fields'])])
+    for p in split(m, 3500 - len(m['say'])):
+        yield '\n\n'.join(x for x in (rich(p['say']), rich(p['text']), *(f'<b>{telegram_label(f)}</b>\n{rich(f["value"])}' for f in p['fields'])) if x)
 
 
-def telegram_rich(e, page):
+def telegram_rich(m, page):
     """The same message with a heading, a quote and a button. 'page' is the address of the web page."""
     def rich(text):
         if re.fullmatch(r'https?://\S+', text):
@@ -1237,38 +1269,31 @@ def telegram_rich(e, page):
         text = re.sub(r'`([^`\n]+)`', r'\1', html.escape(text))
         return re.sub(r'\*\*([^*\n]+)\*\*', r'<b>\1</b>', text).replace('\n', '<br>')
 
-    def row(f):
-        look = {'label': f['name'], 'text': f['value'], 'link': ''} | f['rich']
-        label = html.escape(look['label'])
-        if look['link']:
-            label = f'<a href="{html.escape(look["link"])}">{label}</a>'
-        return f'<b>{label}:</b>{"<br>" if chr(10) in look["text"] else " "}{rich(look["text"])}'
-
-    look = e['rich']
-    head = html.escape(look.get('head') or e['title'])
-    mark = '🔴' if e['color'] == RED else '🟡' if e['color'] == ORANGE or '⚠️' in e['say'] else '🔵'
-    name, address = look.get('button') or ('Open Dockback', page.rstrip('/') + look.get('path', ''))
-    button = {'reply_markup': {'inline_keyboard': [[{'text': name, 'url': address}]]}} if address.startswith('https://') else {}
-    fields = [f for f in [*look.get('first', []), *e['fields']] if not (button and f['value'] == address)]
-    for p in split(e | {'fields': fields}, 25000):  # at most 32768 characters
-        quote = '<br>'.join([*([rich(p['description'])] if p['description'] else []), *map(row, p['fields'])])
+    head = html.escape(m['title'] + (f': {m["app"]}' if m['app'] else ''))
+    mark = '🔴' if m['color'] == RED else '🟡' if m['color'] == ORANGE or '⚠️' in m['say'] else '🔵'
+    button = button_of(m, page)
+    more = {'reply_markup': {'inline_keyboard': [[{'text': button[0], 'url': button[1]}]]}} if button else {}
+    fields = [f for f in m['fields'] if not (button and f['value'] == button[1])]
+    for p in split(m | {'fields': fields}, 25000):  # at most 32768 characters
+        quote = '<br>'.join([*([rich(p['text'])] if p['text'] else []),
+                             *(f'<b>{telegram_label(f)}:</b>{"<br>" if chr(10) in f["value"] else " "}{rich(f["value"])}' for f in p['fields'])])
         yield {'rich_message': {'html': f'<h3>{mark} {head}</h3>' + (f'<blockquote>{quote}</blockquote>' if quote else ''),
-                                'skip_entity_detection': True}} | button  # else a version can become a phone number
+                                'skip_entity_detection': True}} | more  # else a version can become a phone number
 
 
-def send_telegram(cfg, kind, *embeds, sound=False):
+def send_telegram(cfg, kind, *messages, sound=False):
     """Send as the bot from the settings. Routine results arrive without a sound.
 
     When Telegram or a server of one's own doesn't take the formatted message, it goes as text: twice is better than never."""
     try:
         url, to = f'{TELEGRAM}/bot{telegram_token(cfg)}/', {'chat_id': str(cfg.notify['telegram_chat']), 'disable_notification': not sound}
-        for e in embeds:
+        for m in messages:
             try:
-                for body in telegram_rich(e, cfg.web.get('url', '')):
+                for body in telegram_rich(m, cfg.web.get('url', '')):
                     post(url + 'sendRichMessage', to | body)
             except Exception as x:
                 log(f'Telegram did not take the formatted message: {kind_of(x)}. Sending it as text')
-                for text in telegram_texts(e):
+                for text in telegram_texts(m):
                     post(url + 'sendMessage', to | {'text': text, 'parse_mode': 'HTML',
                          'link_preview_options': {'is_disabled': True}})  # a preview would open the links, also the one to set a password
         return True
@@ -1288,20 +1313,19 @@ def places(cfg, kind='alerts'):
     return ['Discord'] * bool(n.get(kind + '_file')) + ['Telegram'] * bool(n.get('telegram_chat') and n.get('telegram_token_file'))
 
 
-def send(cfg, kind, *embeds, mention=False):
+def send(cfg, kind, *messages, mention=False):
     """Send a message to every place that is set up. 'mention' is for results that wait for a person. Returns where it arrived."""
-    if not embeds:
+    if not messages:
         return []
-    to = {'Discord': lambda: send_discord(cfg, kind, *embeds, mention=mention),
-          'Telegram': lambda: send_telegram(cfg, kind, *embeds, sound=mention or kind == 'alerts')}
+    to = {'Discord': lambda: send_discord(cfg, kind, *messages, mention=mention),
+          'Telegram': lambda: send_telegram(cfg, kind, *messages, sound=mention or kind == 'alerts')}
     return [where for where in places(cfg, kind) if to[where]()]
 
 
 def send_examples(cfg):
     """One example of each message, about apps from the settings, with made-up versions."""
-    def example(e):
-        key = 'say' if e['say'] else 'title'
-        return e | {key: '🧪 TEST: ' + e[key], 'description': '**Example only. Nothing changed.**', 'rich': e['rich'] | {'head': f'TEST: {e["rich"]["head"]}'}}
+    def example(m):
+        return m | {'say': f'🧪 TEST: {m["say"]}', 'title': f'TEST: {m["title"]}', 'text': '**Example only. Nothing changed.**'}
 
     apps = []
     for name in cfg.names():
@@ -1311,10 +1335,9 @@ def send_examples(cfg):
             apps.append(st)
     if not apps:
         raise Problem('the examples need at least one app with a "link" in the settings')
-    send(cfg, 'updates', example(updated_embed([app_field(st, versions(st)) for st in apps[:3]])),
-         example(with_upgrades(embed('✅ No new updates ✅', GREEN, head='No new updates'), [(apps[0].title, 'app', 1, 2, True)], cfg.web.get('url'))))
-    send(cfg, 'updates', example(late_embed([apps[0].title])), mention=True)
-    send(cfg, 'alerts', example(undone_embed(apps[0], field('Version', versions(apps[0])), why_field('app is unhealthy'))))
+    send(cfg, 'updates', example(updated_message([(st, versions(st)) for st in apps[:3]])), example(with_upgrades(nothing_message(), [(apps[0].title, 'app', 1, 2, True)])))
+    send(cfg, 'updates', example(late_message([apps[0].title])), mention=True)
+    send(cfg, 'alerts', example(undone_message(apps[0], field('Version', versions(apps[0])), why_field('app is unhealthy'))))
 
 
 @contextlib.contextmanager
@@ -1397,7 +1420,7 @@ def recover(cfg):
     log(f"{st.name}: rolling back: the update was interrupted")
     st.roll_back(job)
     cfg.record(st.name, 'undone', 'Interrupted', '\n'.join(LINES))
-    send(cfg, 'alerts', undone_embed(st, field('Reason', 'Interrupted')))
+    send(cfg, 'alerts', undone_message(st, field('Reason', 'Interrupted')))
 
 
 def waiting_now(cfg):
@@ -1546,13 +1569,13 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
             write_json(cfg.state_file, state | {'space_told': [n for n in told if n != name] + [name] * (text == NO_SPACE)})
             tight += [st.title] * (text == NO_SPACE)
         if result == 'updated':
-            done.append(app_field(st, versions(st)))
+            done.append((st, versions(st)))
         elif result == 'undone':
-            alerts.append(undone_embed(st, field('Version', versions(st)), why_field(text.split(': ', 1)[-1])))
+            alerts.append(undone_message(st, field('Version', versions(st)), why_field(text.split(': ', 1)[-1])))
         elif result == 'error':
             title = st.title if st else name
-            alerts.append(attention_embed(st, title, text) if stuck else
-                          problem_embed(st, title, '❌', 'Update failed', 'Nothing changed', why_field(text)))
+            alerts.append(attention_message(st, title, text) if stuck else
+                          problem_message(st, title, '❌', 'Update failed', 'Nothing changed', why_field(text)))
         elif result == 'skipped' and not quiet:
             skipped.append(app_field(st, text))
         if stuck:
@@ -1561,21 +1584,21 @@ def cmd_update(cfg, names, again=False, upgrade=None, only=None, last=True, said
         waiting = newer_majors(cfg, stacks)
     if not names:
         write_json(cfg.state_file, cfg.state() | {'last_run': int(time.time())})
-    page = cfg.web.get('url')
     if done:
-        send(cfg, 'updates', with_upgrades(updated_embed(done), waiting, page))
+        send(cfg, 'updates', with_upgrades(updated_message(done), waiting))
     elif not (names or alerts or skipped or left or held or said):
-        send(cfg, 'updates', with_upgrades(embed('✅ No new updates ✅', GREEN, head='No new updates'), waiting, page))
+        send(cfg, 'updates', with_upgrades(nothing_message(), waiting))
     elif waiting:
         n = len({w[0] for w in waiting})
-        send(cfg, 'updates', with_upgrades(embed(f'{n} upgrade{"s" * (n > 1)}', PURPLE, head=f'{n} upgrade{"s" * (n > 1)} available'), waiting, page))
+        send(cfg, 'updates', with_upgrades(message('', f'{n} upgrade{"s" * (n > 1)} available', PURPLE), waiting))
     late = seen(cfg, checked, left)
-    if left and not names and last and (soon := [n for n in left if n not in late]):
-        send(cfg, 'updates', embed(f'⚠️ {len(soon)} app{"s" * (len(soon) > 1)} not checked ⚠️', ORANGE, [field(cfg.stack(n).title, 'Registry limit reached or no answer') for n in soon],
-                                   'Checked again at the next auto-update.', head=f'{len(soon)} app{"s" * (len(soon) > 1)} not checked'))
+    if left and not names and last and (soon := [cfg.stack(n).title for n in left if n not in late]):
+        send(cfg, 'updates', message(f'⚠️ Not checked: {", ".join(soon)}', f'{len(soon)} app{"s" * (len(soon) > 1)} not checked', ORANGE,
+                                     [field(title, 'Registry limit reached or no answer') for title in soon], 'Checked again at the next auto-update.'))
     if skipped:
-        send(cfg, 'updates', embed(f'⏭️ {len(skipped)} skipped ⏭️', GRAY, skipped, say=f'⚠️ Update{"s" * (len(tight) > 1)} skipped: {", ".join(tight)}. Not enough disk space.' if tight else '',
-                                   head=f'Update{"s" * (len(tight) > 1)} skipped: {", ".join(tight)}' if tight else f'{len(skipped)} app{"s" * (len(skipped) > 1)} skipped'),
+        what = f'Update{"s" * (len(tight) > 1)} skipped: {", ".join(tight)}'
+        send(cfg, 'updates', message(f'⚠️ {what}. Not enough disk space.', what, GRAY, skipped) if tight else
+             message(f'⏭️ Skipped: {", ".join(f["name"] for f in skipped)}' + (f'. {skipped[0]["value"]}' if len(skipped) == 1 else ''), f'{len(skipped)} app{"s" * (len(skipped) > 1)} skipped', GRAY, skipped),
              mention=bool(tight))
     send(cfg, 'alerts', *alerts)
     return int(bool(alerts or left and names)), left, held, bool(done or alerts or skipped)
@@ -1692,7 +1715,7 @@ def main(argv):
                     with contextlib.suppress(Problem):
                         name = cfg.stack(name).title
                     cfg.record(read_json(cfg.journal, {}).get('stack', ''), 'error', f'Rollback failed: {e}', '\n'.join(LINES))
-                    send(cfg, 'alerts', attention_embed(None, name, str(e)))
+                    send(cfg, 'alerts', attention_message(None, name, str(e)))
                     raise
             else:
                 return cmd_undo(cfg, names, yes)

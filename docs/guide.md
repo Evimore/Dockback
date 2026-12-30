@@ -106,17 +106,19 @@ can only be set in the file. All options are explained in [dockback.example.toml
 
 ## Discord
 
-Add webhooks in Settings and press "Send test". Problems go to one channel, and routine results to another that you can set
-to "Only @mentions".
+Add webhooks in Settings and press "Send test". Problems and results can go to the same channel or to two. Only problems, and
+results that wait for you, notify you.
 
-Links to choose a new password go to the channel for alerts, so **whoever can read that channel can take over the page**. Keep
+A message is one sentence, which is what a phone shows, and a box with the details. When the page has an `https://` address,
+the title of the box opens it. An app's icon is shown when it has an address of its own, not when you uploaded it.
+
+Links to choose a new password go to the channel for problems, so **whoever can read that channel can take over the page**. Keep
 it to yourself, or leave `alerts_file` out and use `sudo dockback-web setup-link`.
 
 ## Telegram
 
 Telegram can be used next to Discord or instead of it. It gets the same messages. Failures, and results that wait for you,
-arrive with a sound, and the rest silently. When the page has an `https://` address,
-each message has a button that opens it.
+arrive with a sound, and the rest silently.
 
 1. Send `/newbot` to [@BotFather](https://t.me/BotFather). It gives you the bot's token.
 2. Open the chat with your new bot and press Start. A bot can't write to you before that.

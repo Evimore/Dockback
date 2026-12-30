@@ -32,7 +32,7 @@ class Retry(unittest.TestCase):
             return 'same', ''
 
         for where, what, new in ((dockback.Stack, 'update', update), (dockback.time, 'sleep', self.waits.append),
-                                 (dockback, 'send', lambda cfg, kind, *e, mention=False: self.sent.extend('@' * mention + (x['say'] or x['title']) for x in e))):
+                                 (dockback, 'send', lambda cfg, kind, *e, mention=False: self.sent.extend('@' * mention + x['say'] for x in e))):
             self.addCleanup(setattr, where, what, getattr(where, what))
             setattr(where, what, new)
 
@@ -49,7 +49,7 @@ class Retry(unittest.TestCase):
         self.assertEqual(self.asked, ['one', 'two', 'two', 'two'])
         self.assertEqual(self.waits, [15 * 60, 60 * 60])
         self.assertEqual(self.unknown(), [])
-        self.assertEqual(self.sent, ['✅ No new updates ✅'], 'said once, when it is true')
+        self.assertEqual(self.sent, ['✅ No new updates'], 'said once, when it is true')
 
     def test_an_app_that_never_answers_is_not_called_up_to_date(self):
         self.refusals = {'two': 99}
@@ -57,12 +57,12 @@ class Retry(unittest.TestCase):
         self.assertEqual(len(self.waits), len(dockback.RETRY_MINUTES))
         self.assertGreaterEqual(sum(self.waits), 6 * 3600, 'longer than the six hours over which requests are counted')
         self.assertEqual(self.unknown(), ['two'])
-        self.assertEqual(self.sent, ['⚠️ 1 app not checked ⚠️'])
+        self.assertEqual(self.sent, ['⚠️ Not checked: two'])
 
     def test_without_retry_it_says_so_at_once(self):
         self.refusals = {'two': 1}
         self.assertEqual(self.run_it('update'), 0)
-        self.assertEqual((self.waits, self.unknown(), self.sent), ([], ['two'], ['⚠️ 1 app not checked ⚠️']))
+        self.assertEqual((self.waits, self.unknown(), self.sent), ([], ['two'], ['⚠️ Not checked: two']))
 
     def test_after_a_week_without_an_answer_the_owner_is_pinged_once_a_week(self):
         self.refusals = {'two': 99}
@@ -75,7 +75,7 @@ class Retry(unittest.TestCase):
             clock[0], self.sent[:] = now + day * 86400, []
             self.run_it('update')
             said.append(list(self.sent))
-        quiet, ping = ['⚠️ 1 app not checked ⚠️'], ['@⚠️ Not checked for a week: two']
+        quiet, ping = ['⚠️ Not checked: two'], ['@⚠️ Not checked for a week: two']
         self.assertEqual(said, [quiet, quiet, ping, [], ping])
         self.refusals = {}
         clock[0] += 60
@@ -100,9 +100,9 @@ class Retry(unittest.TestCase):
         sent, dockback.send = [], lambda cfg, kind, *e, mention=False: sent.extend((kind, mention, x) for x in e)
         self.run_it('update')
         self.run_it('update')
-        self.assertEqual([(k, m, x['title'], x['say']) for k, m, x in sent], [('updates', False, '✅ No new updates ✅', '')] * 2)
+        self.assertEqual([(k, m, x['say']) for k, m, x in sent], [('updates', False, '✅ No new updates. Upgrade available: Two, One'), ('updates', False, '✅ No new updates')])
         self.assertEqual([(f['name'], f['value']) for f in sent[0][2]['fields']],
-                         [('Two: two-db', 'Upgrade available: `15` → `19`'), ('One', 'Upgrade available: `35` → `36`')])
+                         [('Upgrade for Two (two-db)', '`15` → `19`'), ('Upgrade for One', '`35` → `36`')])
         self.assertEqual(sent[1][2]['fields'], [])
 
     def test_a_full_disk_is_mentioned_once_until_there_is_room_again(self):
@@ -114,9 +114,9 @@ class Retry(unittest.TestCase):
         for full[0] in True, True, False, True:
             self.sent[:] = []
             self.run_it('update')
-            said.append([x for x in self.sent if 'skipped' in x])
+            said.append([x for x in self.sent if 'kipped' in x])
         ping = ['@⚠️ Update skipped: two. Not enough disk space.']
-        self.assertEqual(said, [ping, ['⏭️ 1 skipped ⏭️'], [], ping])
+        self.assertEqual(said, [ping, ['⏭️ Skipped: two. Not enough disk space for a restore point'], [], ping])
 
     def backup(self, start, now):
         """Backup time from 02:00 to 04:30, on a clock that only moves when something sleeps."""
@@ -142,7 +142,7 @@ class Retry(unittest.TestCase):
         self.backup('02:00', '03:00')
         self.assertEqual(self.run_it('--retry', 'update'), 0)
         self.assertEqual((self.asked, self.clock[0] % 86400), (['one', 'two'], 4.5 * 3600))
-        self.assertEqual(self.sent, ['✅ No new updates ✅'])
+        self.assertEqual(self.sent, ['✅ No new updates'])
 
     def test_a_running_update_finishes_and_the_next_app_waits(self):
         for args in ['update'], ['--retry', 'update'], ['update', 'one', 'two']:

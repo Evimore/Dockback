@@ -51,12 +51,13 @@ went wrong and what to do.
 - Messages on the page come up at the bottom and never move it. What runs has one until it ends, and results fade.
 - What must not be missed is also an unread entry of the log. `record()` with `quiet=True` is for routine things,
   which are not counted.
-- A message that should notify someone starts with a sentence above the box, because phones show nothing else:
-  what happened first, then the app. "Update failed: Some App. Rolled back and running."
+- Every message has one sentence with all that matters, because phones show nothing else of it on Discord: what happened
+  first, then the app. "Update failed: Some App. Rolled back and running."
 - Discord mentions the user only for what waits for them: no space for a restore point, or an app not checked for a
-  week. Never for upgrades. Those two and failures have a sound on Telegram, and everything else arrives silently.
-- A Telegram message has a heading with 🔴 for a problem, 🟡 for a warning or 🔵 for news, a quote with "Label: value"
-  lines, and one button. What it says differently from Discord is in `rich`.
+  week. Never for upgrades. Those two and failures notify, and everything else arrives silently.
+- `message()` holds what is said, and each service shows it in its own way: Discord as a colored box with short fields
+  and a title that opens the page, Telegram as a heading with 🔴 for a problem, 🟡 for a warning or 🔵 for news, a quote
+  with "Label: value" lines and a button.
 
 ## Commits and pull requests
 
