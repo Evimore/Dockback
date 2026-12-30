@@ -12,7 +12,7 @@ backup_time = ""                      # when your backups run, such as "02:00-04
 # updates_file = "/etc/dockback/updates-webhook"   # what was updated
 # alerts_file = "/etc/dockback/alerts-webhook"     # what failed
 # mention = "123456789012345678"                   # your Discord user ID: pings you when there is no space for a restore
-                                                   # point, and for apps not checked for a week. Set the channel to "Only @mentions"
+                                                   # point, and for apps not checked for a week
 # avatar = "https://example.com/icon.png"          # a picture for the messages
 # Telegram, next to Discord or instead of it. What failed or waits for you has a sound, and the rest arrives silently.
 # telegram_chat = "123456789"                      # the ID of your chat with the bot, whose messages only you should see

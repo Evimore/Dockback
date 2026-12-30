@@ -1305,7 +1305,7 @@ class Page:
             hooks += self.entry(kind, label, hint=hint, kind='password', autocomplete='off', maxlength=300,
                                 placeholder='Saved. Paste a new address to replace it.' if there else 'https://discord.com/api/webhooks/…')
         hooks += self.entry('mention', 'Your Discord user ID', n.get('mention', ''), inputmode='numeric', maxlength=20,
-                            hint='Mentions you when an update is skipped because the disk is full, and when an app was not checked for a week. Set the results channel to "Only @mentions".')
+                            hint='Mentions you when an update is skipped because the disk is full, and when an app was not checked for a week. Other results arrive without a notification.')
         there = n.get('telegram_token_file') and pathlib.Path(n['telegram_token_file']).is_file()
         bot = (self.entry('token', 'Bot token', hint='From @BotFather. Press Start in the chat with your bot, or it cannot write to you.', kind='password', autocomplete='off',
                           maxlength=130, placeholder='Saved. Paste a new token to replace it.' if there else '123456789:…')
@@ -1759,8 +1759,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ok = []
         for kind, what in (('alerts', 'Problems'), ('updates', 'Results')):
             if to in core.places(self.cfg, kind):
-                test = core.embed('Test from Dockback', core.GREEN, say=f'🧪 Test: {what} arrive here.',
-                                  first=[core.field(what, f'Arrive here, {"with a" if kind == "alerts" else "without"} sound')])
+                how = '' if to == 'Discord' else ', with a sound' if kind == 'alerts' else ', without a sound'
+                test = core.message(f'🧪 Test: {what} arrive here.', 'Test from Dockback', core.GREEN, [core.field(what, f'Arrive here{how}')])
                 ok.append(core.send_telegram(self.cfg, kind, test, sound=kind == 'alerts') if to == 'Telegram' else
                           core.send_discord(self.cfg, kind, test, mention=kind == 'updates'))
         if not ok:
@@ -1778,9 +1778,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         link = self.login.new_link(self.cfg, limit=True)  # anyone who reaches the page can ask, so only a few an hour
         if not link:
             return self.message('Too many links', f'Use one already sent to {where}, or try again in an hour.', 429)
-        sent = core.send(self.cfg, 'alerts', core.embed('', core.ORANGE, say='🔑 Set your Dockback password.', fields=[
-            core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")],
-            head='Set your Dockback password', button=('Set password', link)))
+        sent = core.send(self.cfg, 'alerts', core.message('🔑 Set your Dockback password.', 'Set your Dockback password', core.ORANGE, [
+            core.field('Link', link), core.field('Expires', "In 1 hour. Ignore this if you didn't request it.")], button=('Set password', link)))
         if not sent:
             self.login.drop_link(link)  # nobody has it, so it must not count towards the limit
             return self.message(f'{where} not reachable', 'Try again, or run "sudo dockback-web setup-link" on the server.', 502)
